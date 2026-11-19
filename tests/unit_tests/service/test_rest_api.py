@@ -156,7 +156,6 @@ def pytest_generate_tests(metafunc: pytest.Metafunc):
 @dataclass
 class MinimalDevice(Stoppable):
     name: str
-    children = {}
 
     def stop(self, *, success: bool = True):
         pass

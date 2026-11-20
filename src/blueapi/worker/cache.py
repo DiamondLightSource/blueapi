@@ -12,31 +12,32 @@ AnyEvent = WorkerEvent | DataEvent | ProgressEvent
 
 
 class EventCache:
-    cache: queue.Queue[tuple[str | None, AnyEvent]]
+    _cache: queue.Queue[tuple[str | None, AnyEvent]]
 
     worker_events: EventPublisher[WorkerEvent]
     progress_events: EventPublisher[ProgressEvent]
     data_events: EventPublisher[DataEvent]
 
-    _running: Thread
+    _running: Thread | None
 
     def __init__(self) -> None:
-        self.cache = queue.Queue()
         self.worker_events = EventPublisher()
         self.progress_events = EventPublisher()
         self.data_events = EventPublisher()
+        self._running = None
 
     def start(self) -> None:
+        self._cache = queue.Queue()
         t = Thread(target=self._cycle, daemon=True)
         self._running = t
         self._running.start()
 
     def push(self, task_id: str | None, event: AnyEvent) -> None:
         LOGGER.debug("Adding event to cache: %s", event)
-        self.cache.put((task_id, event), block=True)
+        self._cache.put((task_id, event))
 
     def _cycle(self) -> None:
-        q = self.cache
+        q = self._cache
 
         while True:
             try:
@@ -50,6 +51,9 @@ class EventCache:
                         self.progress_events.publish(event)
                     case DataEvent():
                         self.data_events.publish(event)
+                    case _:
+                        LOGGER.warning("Unrecognised item in cache %s", event)
+
                 q.task_done()
             except queue.Empty:
                 pass
@@ -58,5 +62,6 @@ class EventCache:
 
     def shutdown(self, immediate: bool = False) -> None:
         LOGGER.debug("Shutting down, processing event cache")
-        self.cache.shutdown(immediate)
-        self._running.join()
+        self._cache.shutdown(immediate)
+        if self._running:
+            self._running.join()

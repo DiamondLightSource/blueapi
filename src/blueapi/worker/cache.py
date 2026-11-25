@@ -62,6 +62,7 @@ class EventCache:
 
     def shutdown(self, immediate: bool = False) -> None:
         LOGGER.debug("Shutting down, processing event cache")
-        self._cache.shutdown(immediate)
+        if self._cache:
+            self._cache.shutdown(immediate)
         if self._running:
             self._running.join()

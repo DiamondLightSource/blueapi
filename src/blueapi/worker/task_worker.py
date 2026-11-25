@@ -333,7 +333,7 @@ class TaskWorker:
         else:
             LOGGER.info("Stopping worker: nothing to do")
         self._wait_until_stopped()
-        self._event_cache.shutdown()
+        self._event_cache.shutdown(timeout=self._start_stop_timeout)
         add_span_attributes({WORKER_THREAD_STATE: "STOPPED"})
         LOGGER.info("Stopped")
 

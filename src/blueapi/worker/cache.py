@@ -58,9 +58,10 @@ class EventCache:
             finally:
                 q.task_done()
 
-    def shutdown(self, immediate: bool = False) -> None:
+    def shutdown(self, immediate: bool = False, timeout: float = 30) -> None:
         LOGGER.debug("Shutting down, processing event cache")
         if self._cache:
             self._cache.shutdown(immediate)
         if self._running:
-            self._running.join()
+            self._running.join(timeout)  # What is a reasonable timeout here?
+            # Without a timeout this might block if the ws pipe events is open?

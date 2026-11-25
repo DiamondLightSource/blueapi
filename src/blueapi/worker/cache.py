@@ -42,8 +42,10 @@ class EventCache:
         while True:
             try:
                 (_id, event) = q.get(block=True)
+            except queue.ShutDown:
+                return
+            try:
                 LOGGER.debug("Publishing event %s", event)
-
                 match event:
                     case WorkerEvent():
                         self.worker_events.publish(event)
@@ -51,14 +53,10 @@ class EventCache:
                         self.progress_events.publish(event)
                     case DataEvent():
                         self.data_events.publish(event)
-                    case _:
-                        LOGGER.warning("Unrecognised item in cache %s", event)
-
+            except Exception:
+                LOGGER.exception("Exception publishing event %s", event)
+            finally:
                 q.task_done()
-            except queue.Empty:
-                pass
-            except queue.ShutDown:
-                return
 
     def shutdown(self, immediate: bool = False) -> None:
         LOGGER.debug("Shutting down, processing event cache")

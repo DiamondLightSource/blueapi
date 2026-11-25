@@ -28,7 +28,7 @@ class EventCache:
 
     def start(self) -> None:
         self._cache = queue.Queue()
-        t = Thread(target=self._cycle, daemon=True)
+        t = Thread(target=self._cycle, name="process-cache", daemon=True)
         self._running = t
         self._running.start()
 

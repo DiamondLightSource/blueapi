@@ -10,23 +10,26 @@ import responses
 from packaging.version import Version
 from pydantic_core import PydanticSerializationError
 from responses import DELETE, GET, PUT, matchers
+from websockets import Headers, InvalidStatus, Response
 
 from blueapi import __version__
-from blueapi.client.client import DeviceRef
+from blueapi.client.device_cache import DeviceRef
 from blueapi.client.rest import (
+    USER_AGENT,
     BlueapiRestClient,
     BlueskyRemoteControlError,
     BlueskyRequestError,
     InvalidParametersError,
     NotFoundError,
     ParameterError,
+    ServiceUnavailableError,
     UnauthorisedAccessError,
     UnknownPlanError,
     _create_task_exceptions,
     _exception,
 )
+from blueapi.client.session import SessionCacheManager, SessionManager
 from blueapi.config import OIDCConfig
-from blueapi.service.authentication import SessionCacheManager, SessionManager
 from blueapi.service.model import (
     DeviceModel,
     EnvironmentResponse,
@@ -40,6 +43,10 @@ from blueapi.worker.event import WorkerState
 from blueapi.worker.task import Task
 from blueapi.worker.task_worker import TrackableTask
 
+TASK_REQUEST = TaskRequest(
+    name="foo", params={"one": "two"}, instrument_session="cm12345-1"
+)
+
 
 @pytest.fixture
 def rest() -> BlueapiRestClient:
@@ -47,11 +54,13 @@ def rest() -> BlueapiRestClient:
 
 
 @pytest.fixture
-def rest_with_auth(oidc_config: OIDCConfig, tmp_path) -> BlueapiRestClient:
+def rest_with_auth(
+    oidc_config: OIDCConfig, token_cache_file: Path
+) -> BlueapiRestClient:
     return BlueapiRestClient(
         token_source=SessionManager(
             server_config=oidc_config,
-            cache_manager=SessionCacheManager(tmp_path / "blueapi_cache"),
+            cache_manager=SessionCacheManager(token_cache_file),
         )
     )
 
@@ -82,15 +91,17 @@ def test_rest_error_code(
 
 def test_create_task_serialization():
     rest = Mock(spec=BlueapiRestClient)
+    model = Mock()
+    model.name = "foo"
     request = TaskRequest(
         name="demo",
         instrument_session="cm12345-1",
-        params={"devices": [DeviceRef(name="foo", cache=Mock(), model=Mock())]},
+        params={"devices": [DeviceRef(name="foo", cache=Mock(), model=model)]},
     )
 
     BlueapiRestClient.create_task(rest, request)
 
-    rest._request_and_deserialize.assert_called_once_with(
+    rest._request_v1.assert_called_once_with(
         "/tasks",
         TaskResponse,
         method="POST",
@@ -116,7 +127,7 @@ def test_create_task_serialization_error():
 
     with pytest.raises(PydanticSerializationError, match="not serializable"):
         BlueapiRestClient.create_task(rest, request)
-    rest._request_and_deserialize.assert_not_called()
+    rest._request_v1.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -196,7 +207,7 @@ def test_auth_request_functionality(
     environment_id = uuid.uuid4()
     mock_authn_server.stop()  # Cannot use multiple RequestsMock context manager
     mock_get_env = mock_authn_server.get(
-        "http://localhost:8000/environment",
+        "http://localhost:8000/api/v1/environment",
         json=EnvironmentResponse(
             environment_id=environment_id, initialized=True
         ).model_dump(mode="json"),
@@ -223,7 +234,7 @@ def test_refresh_if_signature_expired(
     environment_id = uuid.uuid4()
     mock_authn_server.stop()  # Cannot use multiple RequestsMock context manager
     mock_get_env = mock_authn_server.get(
-        "http://localhost:8000/environment",
+        "http://localhost:8000/api/v1/environment",
         json=EnvironmentResponse(
             environment_id=environment_id, initialized=True
         ).model_dump(mode="json"),
@@ -268,6 +279,16 @@ def test_parameter_error_extra_string():
         input={"foo": "bar"},
     )
     assert str(p1) == "Unexpected field 'foo'"
+
+
+def test_parameter_error_unknown_general_error():
+    p1 = ParameterError(
+        loc=["body", "params"],
+        msg="Something else is wrong",
+        type="TypeError",
+        input=None,
+    )
+    assert str(p1) == "Something else is wrong"
 
 
 def test_parameter_error_other_string():
@@ -380,7 +401,7 @@ def test_individual_endpoints(
     response: str,
     result: Any,
 ):
-    responses.add(http_method, "http://localhost:8000" + path, body=response)
+    responses.add(http_method, "http://localhost:8000/api/v1" + path, body=response)
 
     method = getattr(rest, method_name)
     actual = method(*args)
@@ -417,7 +438,7 @@ def test_set_state(
 ):
     responses.add(
         PUT,
-        "http://localhost:8000/worker/state",
+        "http://localhost:8000/api/v1/worker/state",
         match=[matchers.json_params_matcher(data)],
         json=response,
     )
@@ -428,6 +449,144 @@ def test_set_state(
 
 @responses.activate
 def test_get_missing_plan(rest: BlueapiRestClient):
-    responses.add(GET, "http://localhost:8000/plans/foo", status=404)
+    responses.add(GET, "http://localhost:8000/api/v1/plans/foo", status=404)
     with pytest.raises(UnknownPlanError):
         rest.get_plan("foo")
+
+
+@patch("blueapi.client.rest.connect")
+def test_run_blocking(mock_connect: Mock, rest: BlueapiRestClient):
+    ws = MagicMock()
+    ws.__enter__.return_value.__iter__.return_value = iter(
+        ['{"kind": "update", "data": {"name": "start", "doc":{}, "task_id":"t_uid"}}']
+    )
+    mock_connect.return_value = ws
+    conn = rest.run_blocking(TASK_REQUEST)
+    next(iter(conn))
+    mock_connect.assert_called_once_with(
+        "ws://localhost:8000/api/v2/run_plan",
+        additional_headers={},
+        user_agent_header=USER_AGENT,
+    )
+
+
+@patch("blueapi.client.rest.connect")
+def test_run_blocking_auth(
+    mock_connect: Mock,
+    rest_with_auth: BlueapiRestClient,
+    mock_authn_server: responses.RequestsMock,
+    cached_valid_token: Path,  # creates the cache file
+    cached_valid_token_value: str,  # the value from the file
+):
+    ws = MagicMock()
+    ws.__enter__.return_value.__iter__.return_value = iter(
+        ['{"kind": "update", "data": {"name": "start", "doc":{}, "task_id":"t_uid"}}']
+    )
+    mock_connect.return_value = ws
+    conn = rest_with_auth.run_blocking(TASK_REQUEST)
+    next(iter(conn))
+    mock_connect.assert_called_once_with(
+        "ws://localhost:8000/api/v2/run_plan",
+        additional_headers={"Authorization": f"Bearer {cached_valid_token_value}"},
+        user_agent_header=USER_AGENT,
+    )
+
+
+@pytest.mark.parametrize(
+    "event,error,message",
+    [
+        (
+            """{
+                "kind":"invalid_args",
+                "errors": [{
+                    "loc": ["bar"],
+                    "msg": "Field required",
+                    "type": "missing",
+                    "input": {}
+                }]
+            }""",
+            InvalidParametersError,
+            "ParameterError",
+        ),
+        ('{"kind": "busy"}', BlueskyRemoteControlError, "Server is busy"),
+        ('{"kind": "plan_not_found", "plan_name": "foo"}', UnknownPlanError, "foo"),
+    ],
+)
+@patch("blueapi.client.rest.connect")
+def test_run_blocking_errors(
+    mock_connect: Mock,
+    rest: BlueapiRestClient,
+    event: str,
+    error: type[Exception],
+    message: str,
+):
+    ws = MagicMock()
+    ws.__enter__.return_value.__iter__.return_value = iter([event])
+    mock_connect.return_value = ws
+    conn = rest.run_blocking(TASK_REQUEST)
+    with pytest.raises(error, match=message):
+        next(iter(conn))
+    mock_connect.assert_called_once_with(
+        "ws://localhost:8000/api/v2/run_plan",
+        additional_headers={},
+        user_agent_header=USER_AGENT,
+    )
+
+
+@pytest.mark.parametrize("status_code", [401, 403])
+@patch("blueapi.client.rest.connect")
+def test_run_blocking_ws_failures(
+    mock_connect: Mock, rest: BlueapiRestClient, status_code: int
+):
+    mock_connect.side_effect = InvalidStatus(
+        response=Response(
+            status_code=status_code, reason_phrase="test_error", headers=Headers()
+        )
+    )
+    conn = rest.run_blocking(TASK_REQUEST)
+    with pytest.raises(UnauthorisedAccessError):
+        next(iter(conn))
+
+
+@patch("blueapi.client.rest.connect")
+def test_run_blocking_unauthorised(mock_connect: Mock, rest: BlueapiRestClient):
+    ws = MagicMock()
+    event = """{
+            "kind":"unauthorized"
+            }"""
+    ws.__enter__.return_value.__iter__.return_value = iter([event])
+    mock_connect.return_value = ws
+
+    conn = rest.run_blocking(TASK_REQUEST)
+    with pytest.raises(UnauthorisedAccessError):
+        next(iter(conn))
+
+
+@pytest.mark.parametrize(
+    "conn_err,exp_err",
+    [
+        (
+            InvalidStatus(
+                response=Response(
+                    status_code=1234, reason_phrase="test_error", headers=Headers()
+                )
+            ),
+            BlueskyRemoteControlError,
+        ),
+        (
+            ConnectionRefusedError(),
+            ServiceUnavailableError,
+        ),
+    ],
+)
+@patch("blueapi.client.rest.connect")
+def test_run_blocking_connect_error(
+    mock_connect: Mock,
+    rest: BlueapiRestClient,
+    conn_err: Exception,
+    exp_err: type[Exception],
+):
+    mock_connect.side_effect = conn_err
+    conn = rest.run_blocking(TASK_REQUEST)
+    with pytest.raises(exp_err):
+        next(iter(conn))

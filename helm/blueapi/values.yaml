@@ -90,9 +90,11 @@ resources:
   limits:
     cpu: 2000m
     memory: 4000Mi
+    ephemeral-storage: 8Gi
   requests:
     cpu: 200m
     memory: 400Mi
+    ephemeral-storage: 4Gi
 
 # -- Override resources for init container. By default copies resources of main container.
 initResources: {}
@@ -188,7 +190,7 @@ worker:
   env:
     # -- modules (must be installed in the venv) to fetch devices/plans from
     sources:
-      # - kind: dodal
+      # - kind: deviceManager
       #   module: dodal.beamlines.adsim
       - kind: planFunctions
         module: dodal.plans
@@ -223,8 +225,10 @@ initContainer:
     # -- Whether to use a persistent volume in the cluster or check out onto the mounted host filesystem
     # If persistentVolume.enabled: False, mounts scratch.root as scratch.root in the container
     enabled: false
-    # -- May be set to an existing persistent volume claim to re-use the volume, else a new one is created for each blueapi release
+    # -- Deprecated. May be set to an existing persistent volume claim to re-use the volume, else a new one is created for each blueapi release
     existingClaimName: ""
+    # -- May be set to create or use a PVC named `ixx-blueapi-scratch-{customName}-a.b.c`
+    customName: ""
     # -- Size of persistent volume
     size: "1Gi"
 

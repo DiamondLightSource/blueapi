@@ -2,17 +2,20 @@ import json
 import uuid
 from dataclasses import dataclass
 from inspect import isawaitable
+from multiprocessing.connection import Connection as PipeConnection
 from typing import Any
-from unittest.mock import ANY, MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 from bluesky.protocols import Stoppable
 from bluesky.utils import MsgGenerator
 from bluesky_stomp.messaging import StompClient
+from fastapi import status
 from ophyd_async.epics.motor import Motor
-from pydantic import HttpUrl
+from pydantic import HttpUrl, SecretStr
 from pytest_httpx import HTTPXMock
 from stomp.connect import StompConnection11 as Connection
+from tiled.client.utils import ClientError
 
 from blueapi.config import (
     ApplicationConfig,
@@ -21,11 +24,13 @@ from blueapi.config import (
     NumtrackerConfig,
     OIDCConfig,
     ScratchConfig,
+    ServiceAccount,
     StompConfig,
     TiledConfig,
 )
 from blueapi.core.context import BlueskyContext
 from blueapi.service import interface
+from blueapi.service.authentication import TiledAuth
 from blueapi.service.model import (
     DeviceModel,
     PackageInfo,
@@ -36,8 +41,8 @@ from blueapi.service.model import (
     TaskRequest,
     WorkerTask,
 )
+from blueapi.service.numtracker import NumtrackerClient
 from blueapi.utils.invalid_config_error import InvalidConfigError
-from blueapi.utils.numtracker import NumtrackerClient
 from blueapi.worker.event import (
     TaskResult,
     TaskStatus,
@@ -152,7 +157,10 @@ def test_get_devices(context_mock: MagicMock):
     context.register_device(Motor("FOO:", name="my_axis"))
     context_mock.return_value = context
 
-    assert interface.get_devices() == [
+    # Which child signals exist depends on the upstream Motor class
+    devices = interface.get_devices()
+    assert [d.name for d in devices] == list(context.devices)
+    assert devices[:2] == [
         DeviceModel(
             name="my_device",
             protocols=[
@@ -190,12 +198,15 @@ def test_get_device(context_mock: MagicMock):
         assert interface.get_device("non_existing_device")
 
 
+@pytest.mark.parametrize("args,kwargs", (([], {"repeats": 42}), ([42], {})))
 @patch("blueapi.service.interface.context")
-def test_submit_task(context_mock: MagicMock):
+def test_submit_task(context_mock: MagicMock, args, kwargs):
     context = BlueskyContext()
-    context.register_plan(my_plan)
+    context.register_plan(my_second_plan)
     task = TaskRequest(
-        name="my_plan",
+        name="my_second_plan",
+        args=args,
+        params=kwargs,
         instrument_session=FAKE_INSTRUMENT_SESSION,
     )
     context_mock.return_value = context
@@ -254,8 +265,8 @@ def test_subscribers_removed_when_task_not_found(
     # regression test for #1480
     worker = worker_mock()
     ctx = context_mock()
+    worker.get_task_by_id.return_value = None
     worker.begin_task.side_effect = KeyError()
-
     with pytest.raises(KeyError):
         interface.begin_task(WorkerTask(task_id="missing"))
 
@@ -296,7 +307,7 @@ def test_get_tasks(get_tasks_mock: MagicMock):
     assert interface.get_tasks() == pending_task + running_task
 
 
-@patch("blueapi.service.interface.BlueskyContext.numtracker")
+@patch("blueapi.service.interface.numtracker")
 @patch("blueapi.service.interface.TaskWorker.begin_task")
 def test_begin_task_with_headers(worker_mock: MagicMock, mock_numtracker: MagicMock):
     uuid_value = "350043fd-597e-41a7-9a92-5d5478232cf7"
@@ -304,7 +315,7 @@ def test_begin_task_with_headers(worker_mock: MagicMock, mock_numtracker: MagicM
     headers = {"a": "b"}
 
     returned_task = interface.begin_task(task, headers)
-    mock_numtracker.set_headers.assert_called_once_with(headers)
+    mock_numtracker().set_headers.assert_called_once_with(headers)
 
     assert task == returned_task
     worker_mock.assert_called_once_with(uuid_value)
@@ -368,11 +379,12 @@ def test_get_task_by_id(
 
     expected_metadata: dict[str, Any] = {
         "instrument_session": FAKE_INSTRUMENT_SESSION,
+        "blueapi_task_id": task_id,
     }
 
     if tiled_enabled:
         expected_access_tag = {
-            "proposal": 12345,
+            "proposal": "cm12345",
             "visit": 1,
             "beamline": "ixx",
         }
@@ -380,7 +392,6 @@ def test_get_task_by_id(
 
     assert interface.get_task_by_id(task_id) == TrackableTask.model_construct(
         task_id=task_id,
-        request_id=ANY,
         task=Task(
             name="my_plan",
             params={},
@@ -408,13 +419,14 @@ def test_submit_task_inserts_metadata(context_mock: MagicMock):
         metadata,
     )
 
+    expected_metadata = {**metadata, "blueapi_task_id": task_id}
+
     assert interface.get_task_by_id(task_id) == TrackableTask.model_construct(
         task_id=task_id,
-        request_id=ANY,
         task=Task(
             name="my_plan",
             params={},
-            metadata=metadata,
+            metadata=expected_metadata,
         ),
         is_complete=False,
         is_pending=True,
@@ -428,10 +440,10 @@ def test_submit_task_inserts_metadata(context_mock: MagicMock):
 @patch("blueapi.service.interface.worker")
 def test_remove_tiled_subscriber(worker, context, from_uri, writer):
     task = WorkerTask(task_id="foo_bar")
-    context().numtracker = None
     context().tiled_conf = TiledConfig()
     context().run_engine.subscribe.return_value = 17
     worker().worker_events.subscribe.return_value = 42
+    worker().get_task_by_id.return_value = None
 
     interface.begin_task(task)
 
@@ -450,8 +462,7 @@ def test_remove_tiled_subscriber(worker, context, from_uri, writer):
                 task_failed=False,
                 result=None,
             ),
-        ),
-        "c_id",
+        )
     )
     context().run_engine.unsubscribe.assert_not_called()
     worker().worker_events.unsubscribe.assert_not_called()
@@ -465,11 +476,164 @@ def test_remove_tiled_subscriber(worker, context, from_uri, writer):
                 task_failed=False,
                 result=TaskResult(result=None, type="NoneType"),
             ),
-        ),
-        "c_id",
+        )
     )
     context().run_engine.unsubscribe.assert_called_once_with(17)
     worker().worker_events.unsubscribe.assert_called_once_with(42)
+
+
+def _existing_task(instrument_session: str = FAKE_INSTRUMENT_SESSION) -> TrackableTask:
+    return TrackableTask(
+        task_id="foo_bar",
+        task=Task(
+            name="my_plan",
+            params={},
+            metadata={"instrument_session": instrument_session},
+        ),
+    )
+
+
+def _missing_session_path(key: str):
+    """__getitem__ for a client whose beamline/proposal/visit path doesn't exist."""
+    if "/" in key:
+        raise KeyError(key)
+    return MagicMock()
+
+
+@patch("blueapi.service.interface.TiledWriter")
+@patch("blueapi.service.interface.from_uri")
+@patch("blueapi.service.interface.context")
+@patch("blueapi.service.interface.worker")
+def test_begin_task_creates_tiled_containers(worker, context, from_uri, writer):
+    context().tiled_conf = TiledConfig()
+    context().run_engine.md = {"instrument": "p46"}
+    worker().get_task_by_id.return_value = _existing_task()
+    root_client = from_uri()
+    root_client.__getitem__.side_effect = _missing_session_path
+    proposal_client = root_client.create_container.return_value
+    session_client = proposal_client.create_container.return_value
+    final_client = session_client.create_container.return_value
+
+    interface.begin_task(WorkerTask(task_id="foo_bar"))
+
+    root_client.create_container.assert_called_once_with(
+        key="p46", access_tags=[json.dumps({"beamline": "p46"})]
+    )
+    proposal_client.create_container.assert_called_once_with(
+        key="cm12345",
+        access_tags=[json.dumps({"beamline": "p46", "proposal": "cm12345"})],
+    )
+    session_client.create_container.assert_called_once_with(
+        key="cm12345-1",
+        access_tags=[
+            json.dumps({"proposal": "cm12345", "visit": 1, "beamline": "p46"})
+        ],
+    )
+    writer.assert_called_once_with(final_client, batch_size=1)
+
+
+@patch("blueapi.service.interface.TiledWriter")
+@patch("blueapi.service.interface.from_uri")
+@patch("blueapi.service.interface.context")
+@patch("blueapi.service.interface.worker")
+def test_begin_task_finds_existing_session_in_one_lookup(
+    worker, context, from_uri, writer
+):
+    context().tiled_conf = TiledConfig()
+    context().run_engine.md = {"instrument": "p46"}
+    worker().get_task_by_id.return_value = _existing_task()
+    root_client = from_uri()
+
+    interface.begin_task(WorkerTask(task_id="foo_bar"))
+
+    root_client.__getitem__.assert_called_once_with("p46/cm12345/cm12345-1")
+    root_client.create_container.assert_not_called()
+    writer.assert_called_once_with(root_client.__getitem__.return_value, batch_size=1)
+
+
+@patch("blueapi.service.interface.from_uri")
+@patch("blueapi.service.interface.context")
+@patch("blueapi.service.interface.worker")
+def test_begin_task_raises_for_invalid_instrument_session(worker, context, from_uri):
+    context().tiled_conf = TiledConfig()
+    context().run_engine.md = {"instrument": "p46"}
+    worker().get_task_by_id.return_value = _existing_task(
+        instrument_session="not-valid"
+    )
+
+    with pytest.raises(ValueError, match="Unable to extract proposal and visit"):
+        interface.begin_task(WorkerTask(task_id="foo_bar"))
+
+
+@pytest.mark.parametrize(
+    "status_code,expect_raises",
+    [(status.HTTP_409_CONFLICT, False), (status.HTTP_500_INTERNAL_SERVER_ERROR, True)],
+)
+@patch("blueapi.service.interface.TiledWriter")
+@patch("blueapi.service.interface.from_uri")
+@patch("blueapi.service.interface.context")
+@patch("blueapi.service.interface.worker")
+def test_begin_task_handles_tiled_container_create_errors(
+    worker, context, from_uri, writer, status_code, expect_raises
+):
+    context().tiled_conf = TiledConfig()
+    context().run_engine.md = {"instrument": "p46"}
+    worker().get_task_by_id.return_value = _existing_task()
+    tiled_client = from_uri()
+    tiled_client.__getitem__.side_effect = _missing_session_path
+    tiled_client.create_container.side_effect = ClientError(
+        "error", request=MagicMock(), response=MagicMock(status_code=status_code)
+    )
+
+    if expect_raises:
+        with pytest.raises(ClientError):
+            interface.begin_task(WorkerTask(task_id="foo_bar"))
+    else:
+        interface.begin_task(WorkerTask(task_id="foo_bar"))
+
+
+@patch("blueapi.service.interface.TiledWriter")
+@patch("blueapi.service.interface.from_uri")
+@patch("blueapi.service.interface.context")
+@patch("blueapi.service.interface.worker")
+def test_begin_task_uses_service_account_auth_for_tiled(
+    worker, context, from_uri, writer
+):
+    context().tiled_conf = TiledConfig(
+        authentication=ServiceAccount(
+            client_id="tiled_writer",
+            client_secret=SecretStr("secret"),
+            token_url="https://example.com/token",
+        )
+    )
+    worker().get_task_by_id.return_value = None
+
+    interface.begin_task(WorkerTask(task_id="foo_bar"))
+
+    assert isinstance(from_uri.call_args.kwargs["auth"], TiledAuth)
+
+
+@patch("blueapi.service.interface.TiledWriter")
+@patch("blueapi.service.interface.from_uri")
+@patch("blueapi.service.interface.context")
+@patch("blueapi.service.interface.worker")
+def test_service_account_tiled_client_reused_across_tasks(
+    worker, context, from_uri, writer
+):
+    context().tiled_conf = TiledConfig(
+        authentication=ServiceAccount(
+            client_id="tiled_writer",
+            client_secret=SecretStr("secret"),
+            token_url="https://example.com/token",
+        )
+    )
+    worker().get_task_by_id.return_value = None
+    from_uri.reset_mock()
+
+    interface.begin_task(WorkerTask(task_id="foo_bar"))
+    interface.begin_task(WorkerTask(task_id="baz"))
+
+    from_uri.assert_called_once()
 
 
 def test_get_oidc_config(oidc_config: OIDCConfig):
@@ -495,7 +659,7 @@ def test_stomp_config_makes_no_client_when_disabled(mock_stomp_client: StompClie
         assert interface.stomp_client() is None
 
 
-@patch("blueapi.cli.scratch._fetch_installed_packages_details")
+@patch("blueapi.service.environment._fetch_installed_packages_details")
 def test_get_scratch_no_config(mock_fetch_installed_packages: Mock):
     interface.set_config(ApplicationConfig(scratch=None))
     mock_fetch_installed_packages.return_value = []
@@ -533,7 +697,7 @@ def test_configure_numtracker():
     )
     interface.set_config(conf)
     headers = {"a": "b"}
-    nt = interface.context().numtracker
+    nt = interface.numtracker()
 
     assert isinstance(nt, NumtrackerClient)
     nt.set_headers(headers)
@@ -541,7 +705,7 @@ def test_configure_numtracker():
     assert nt._url.unicode_string() == "https://numtracker-example.com/graphql"
 
 
-@patch("blueapi.utils.numtracker.httpx.AsyncClient.post")
+@patch("blueapi.service.numtracker.httpx.AsyncClient.post")
 async def test_headers_are_cleared(mock_post):
     mock_response = Mock()
     mock_post.return_value = mock_response
@@ -604,7 +768,7 @@ def test_numtracker_requires_instrument_metadata():
     interface.set_config(ApplicationConfig())
 
 
-@patch("blueapi.utils.numtracker.NumtrackerClient.create_scan")
+@patch("blueapi.service.numtracker.NumtrackerClient.create_scan")
 async def test_numtracker_create_scan_called_with_arguments_from_metadata(
     mock_create_scan,
 ):
@@ -619,10 +783,10 @@ async def test_numtracker_create_scan_called_with_arguments_from_metadata(
 
     headers = {"a": "b"}
 
-    assert ctx.numtracker is not None
+    assert (nt := interface.numtracker()) is not None
     assert ctx.run_engine.scan_id_source is not None
 
-    ctx.numtracker.set_headers(headers)
+    nt.set_headers(headers)
     ctx.run_engine.md["instrument_session"] = "ab123"
     scan_id = ctx.run_engine.scan_id_source(ctx.run_engine.md)
     assert isawaitable(scan_id) and await scan_id
@@ -683,3 +847,47 @@ async def test_update_scan_num_side_effect_sets_scan_file_in_re_md(
     assert isawaitable(scan_id) and await scan_id
 
     assert ctx.run_engine.md["scan_file"] == "p46-11"
+
+
+@patch("blueapi.service.interface.worker")
+def test_pipe_events(mock_worker: Mock):
+    worker = mock_worker()
+    tx = Mock(spec=PipeConnection)
+
+    interface.pipe_events(tx)
+
+    worker.worker_events.subscribe.assert_called_once()
+    worker.data_events.subscribe.assert_called_once()
+    worker.progress_events.subscribe.assert_called_once()
+
+    handler = worker.worker_events.subscribe.call_args[0][0]
+
+    evt = Mock()
+    handler(evt)
+    tx.send.assert_called_once_with(evt)
+
+
+@patch("blueapi.service.interface.worker")
+def test_pipe_events_ignores_broken_pipe(mock_worker: Mock):
+    worker = mock_worker()
+    tx = Mock(spec=PipeConnection)
+
+    interface.pipe_events(tx)
+
+    worker.worker_events.subscribe.assert_called_once()
+    handler = worker.worker_events.subscribe.call_args[0][0]
+
+    tx.send.side_effect = BrokenPipeError()
+    # ensure that exceptions are not raised
+    handler(Mock())
+
+
+@patch("blueapi.service.interface.worker")
+def test_unpipe_events(mock_worker: Mock):
+    worker = mock_worker()
+    handles = interface.SubHandles(worker=1, progress=2, data=3)
+    interface.unpipe_events(handles)
+
+    worker.worker_events.unsubscribe.assert_called_once_with(1)
+    worker.progress_events.unsubscribe.assert_called_once_with(2)
+    worker.data_events.unsubscribe.assert_called_once_with(3)

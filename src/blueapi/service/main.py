@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 import jwt
+from bluesky._vendor.super_state_machine.errors import TransitionError
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -14,10 +15,13 @@ from fastapi import (
     HTTPException,
     Request,
     Response,
+    WebSocket,
+    WebSocketDisconnect,
     status,
 )
 from fastapi.datastructures import Address
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.requests import HTTPConnection
 from fastapi.responses import RedirectResponse, StreamingResponse
 from observability_utils.tracing import (
     add_span_attributes,
@@ -28,19 +32,41 @@ from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.trace import get_tracer_provider
 from pydantic import ValidationError
 from starlette.responses import JSONResponse
-from super_state_machine.errors import TransitionError
+from starlette.status import WS_1007_INVALID_FRAME_PAYLOAD_DATA, WS_1013_TRY_AGAIN_LATER
 
 from blueapi.config import ApplicationConfig, OIDCConfig, Tag
-from blueapi.service import interface
-from blueapi.service.authentication import Fedid, build_access_token_check
+from blueapi.core.bluesky_types import DataEvent
+from blueapi.service import interface, protocol
+from blueapi.service.authentication import (
+    Fedid,
+    build_access_token_check,
+)
 from blueapi.service.middleware import (
     ObservabilityContextPropagator,
     VersionHeaders,
+    WebsocketOriginCheck,
+    WebsocketTracing,
+)
+from blueapi.service.protocol import (
+    InvalidArgs,
+    PlanNotFound,
+    ServerBusy,
+    Submit,
+    Unauthorized,
+    Update,
 )
 from blueapi.worker import TrackableTask, WorkerState
-from blueapi.worker.event import TaskStatusEnum
+from blueapi.worker.event import ProgressEvent, TaskStatusEnum, WorkerEvent
+from blueapi.worker.task import TaskParameterError
+from blueapi.worker.worker_errors import WorkerBusyError
 
-from .authorization import OpaClient, validate_tiled_config
+from .authorization import (
+    OpaClient,
+    OpaUserClient,
+    opa,
+    submit_permission,
+    validate_tiled_config,
+)
 from .model import (
     DeviceModel,
     DeviceResponse,
@@ -63,6 +89,9 @@ RUNNER: WorkerDispatcher | None = None
 
 LOGGER = logging.getLogger(__name__)
 TRACER = get_tracer("interface")
+
+
+AnyEvent = WorkerEvent | DataEvent | ProgressEvent
 
 
 def _runner() -> WorkerDispatcher:
@@ -108,6 +137,7 @@ def lifespan(config: ApplicationConfig):
 open_router = APIRouter()
 secure_router = APIRouter(deprecated=True)
 secure_router_v1 = APIRouter(prefix="/api/v1")
+secure_router_v2 = APIRouter(prefix="/api/v2")
 
 
 def get_app(config: ApplicationConfig):
@@ -129,12 +159,14 @@ def get_app(config: ApplicationConfig):
         }
     app.include_router(open_router)
     app.include_router(secure_router_v1, dependencies=dependencies)
+    app.include_router(secure_router_v2, dependencies=dependencies)
     app.include_router(secure_router, dependencies=dependencies)
     app.add_exception_handler(KeyError, on_key_error_404)
     app.add_exception_handler(jwt.PyJWTError, on_token_error_401)
 
     app.add_middleware(ObservabilityContextPropagator)
     app.add_middleware(VersionHeaders)
+    app.add_middleware(WebsocketTracing)
     app.middleware("http")(log_request_details)
     if config.api.cors:
         app.add_middleware(
@@ -144,7 +176,42 @@ def get_app(config: ApplicationConfig):
             allow_methods=config.api.cors.allow_methods,
             allow_headers=config.api.cors.allow_headers,
         )
+        app.add_middleware(
+            WebsocketOriginCheck,
+            allow_origins=config.api.cors.origins,
+        )
     return app
+
+
+async def access_task_permission(
+    opa: Annotated[OpaUserClient | None, Depends(opa)],
+    task_id: str,
+    fedid: Fedid,
+    runner: Annotated[WorkerDispatcher, Depends(_runner)],
+):
+    task = runner.run(interface.get_task_by_id, task_id)
+
+    if (
+        opa
+        and not await opa.admin()
+        and (task and fedid != task.task.metadata.get("user"))
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+
+
+# start_task_permission is used when there is WorkerTask
+async def start_task_permission(
+    task: WorkerTask,
+    opa: Annotated[OpaUserClient, Depends(opa)],
+    fedid: Fedid,
+    runner: Annotated[WorkerDispatcher, Depends(_runner)],
+):
+    if not task.task_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="No task id provided",
+        )
+    await access_task_permission(opa, task.task_id, fedid, runner)
 
 
 async def on_key_error_404(_: Request, __: Exception):
@@ -162,7 +229,7 @@ async def on_token_error_401(_: Request, __: Exception):
     )
 
 
-@secure_router.get("/", include_in_schema=False)
+@open_router.get("/", include_in_schema=False)
 def root_redirect() -> RedirectResponse:
     """Redirect to docs url"""
     return RedirectResponse(
@@ -272,16 +339,16 @@ def submit_task(
     request: Request,
     response: Response,
     task_request: Annotated[TaskRequest, Body(..., examples=[example_task_request])],
+    _: Annotated[None, Depends(submit_permission)],
     runner: Annotated[WorkerDispatcher, Depends(_runner)],
-    user: Fedid,
+    fedid: Fedid,
 ) -> TaskResponse:
     """Submit a task to the worker."""
     try:
-        user = user or "Unknown"
-        task_id: str = runner.run(interface.submit_task, task_request, {"user": user})
+        task_id: str = runner.run(interface.submit_task, task_request, {"user": fedid})
         response.headers["Location"] = f"{request.url}/{task_id}"
         return TaskResponse(task_id=task_id)
-    except ValidationError as e:
+    except TaskParameterError as e:
         # Add body/params context to location and ensure that all required
         # fields defined in the generated schema are present
         errors = [
@@ -292,14 +359,19 @@ def submit_task(
                 # Input is not listed as required but is useful to have if available
                 "input": err.get("input", None),
             }
-            for err in e.errors()
+            for err in e.errors
         ]
-
         LOGGER.info("Error submitting task: %s - %s", task_request, e)
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=errors,
-        ) from e
+    except Exception as e:
+        # Catch all for anything else that can go wrong
+        errors = [
+            {"loc": ["body", "params"], "msg": str(e), "type": "invalid", "input": None}
+        ]
+        LOGGER.info("Error submitting task: %s - %s", task_request, e)
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        detail=errors,
+    )
 
 
 @secure_router_v1.delete(
@@ -311,6 +383,7 @@ def submit_task(
 @start_as_current_span(TRACER, "task_id")
 def delete_submitted_task(
     task_id: str,
+    _: Annotated[None, Depends(access_task_permission)],
     runner: Annotated[WorkerDispatcher, Depends(_runner)],
 ) -> TaskResponse:
     return TaskResponse(task_id=runner.run(interface.clear_task, task_id))
@@ -319,8 +392,10 @@ def delete_submitted_task(
 @secure_router_v1.get("/tasks", status_code=status.HTTP_200_OK, tags=[Tag.TASK])
 @secure_router.get("/tasks", status_code=status.HTTP_200_OK, tags=[Tag.TASK])
 @start_as_current_span(TRACER)
-def get_tasks(
+async def get_tasks(
+    fedid: Fedid,
     runner: Annotated[WorkerDispatcher, Depends(_runner)],
+    opa: Annotated[OpaUserClient, Depends(opa)],
     task_status: TaskStatusEnum | None = None,
 ) -> TasksListResponse:
     """
@@ -328,6 +403,10 @@ def get_tasks(
     The status of a newly created task is PENDING.
     """
     tasks = runner.run(interface.get_tasks, task_status)
+
+    if opa and not await opa.admin():
+        tasks = [t for t in tasks if t.task.metadata.get("user") == fedid]
+
     return TasksListResponse(tasks=tasks)
 
 
@@ -345,6 +424,7 @@ def get_tasks(
 def set_active_task(
     request: Request,
     task: WorkerTask,
+    _: Annotated[None, Depends(start_task_permission)],
     runner: Annotated[WorkerDispatcher, Depends(_runner)],
 ) -> WorkerTask:
     """Set a task to active status, the worker should begin it as soon as possible.
@@ -362,7 +442,7 @@ def set_active_task(
     return task
 
 
-def get_passthrough_headers(request: Request) -> dict[str, str]:
+def get_passthrough_headers(request: HTTPConnection) -> dict[str, str]:
     return {
         key: value
         for key, value in request.headers.items()
@@ -375,6 +455,7 @@ def get_passthrough_headers(request: Request) -> dict[str, str]:
 @start_as_current_span(TRACER, "task_id")
 def get_task(
     task_id: str,
+    _: Annotated[None, Depends(access_task_permission)],
     runner: Annotated[WorkerDispatcher, Depends(_runner)],
 ) -> TrackableTask:
     """Retrieve a task"""
@@ -449,9 +530,11 @@ _ALLOWED_TRANSITIONS: dict[WorkerState, set[WorkerState]] = {
     tags=[Tag.TASK],
 )
 @start_as_current_span(TRACER, "state_change_request.new_state")
-def set_state(
+async def set_state(
     state_change_request: StateChangeRequest,
     response: Response,
+    fedid: Fedid,
+    opa: Annotated[OpaUserClient, Depends(opa)],
     runner: Annotated[WorkerDispatcher, Depends(_runner)],
 ) -> WorkerState:
     """
@@ -478,6 +561,19 @@ def set_state(
         current_state in _ALLOWED_TRANSITIONS
         and new_state in _ALLOWED_TRANSITIONS[current_state]
     ):
+        active = runner.run(interface.get_active_task)
+
+        if (
+            opa
+            and not await opa.admin()
+            and active
+            and active.task.metadata.get("user") != fedid
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to set worker state",
+            )
+
         if new_state == WorkerState.PAUSED:
             runner.run(interface.pause_worker, state_change_request.defer)
         elif new_state == WorkerState.RUNNING:
@@ -541,6 +637,85 @@ def logout(runner: Annotated[WorkerDispatcher, Depends(_runner)]) -> Response:
         status_code=status.HTTP_308_PERMANENT_REDIRECT,
         url=config.logout_redirect_endpoint.rstrip("/") + "?rd=" + encoded_url,
     )
+
+
+@secure_router_v2.websocket("/run_plan")
+async def run_plan(
+    ws: WebSocket,
+    runner: Annotated[WorkerDispatcher, Depends(_runner)],
+    user: Fedid,
+    opa: Annotated[OpaUserClient | None, Depends(opa)],
+):
+    LOGGER.info("Starting WS plan as %s", user)
+    await ws.accept()
+    rq = await ws.receive_text()
+    try:
+        task_request = Submit.model_validate_json(rq)
+    except ValidationError:
+        LOGGER.info("Failed to deserialize request: %r", rq, exc_info=True)
+        await ws.close(
+            code=WS_1007_INVALID_FRAME_PAYLOAD_DATA, reason="Invalid Request"
+        )
+        return
+    LOGGER.info("Plan request: %s", task_request)
+
+    if opa:
+        try:
+            await opa.can_submit_task(task_request.task)
+        except Exception as e:
+            LOGGER.info(
+                "User %s does not have permission to run task", user, exc_info=e
+            )
+            await ws.send_text(Unauthorized().model_dump_json())
+            await ws.close(code=protocol.AUTHZ_ERROR, reason="Unauthorized")
+            return
+
+    try:
+        task_id: str = runner.run(
+            interface.submit_task, task_request.task, {"user": user}
+        )
+        LOGGER.info("Task ID: %s", task_id)
+    except TaskParameterError as tpe:
+        LOGGER.info("Plan args not valid: %s - %s", task_request, tpe)
+        await ws.send_text(InvalidArgs.from_parameter_error(tpe).model_dump_json())
+        await ws.close(code=protocol.INVALID_ARGS, reason="Invalid Args")
+        return
+    except KeyError as ke:
+        LOGGER.info("Plan %r not recognised", ke.args[0])
+        await ws.send_text(PlanNotFound(plan_name=ke.args[0]).model_dump_json())
+        await ws.close(code=protocol.UNKNOWN_PLAN, reason="Unknown Plan")
+        return
+
+    try:
+        with runner.event_pipe() as events:
+            active_task = runner.run(interface.get_active_task)
+            if active_task is not None and not active_task.is_complete:
+                raise WorkerBusyError("Task already running")
+            runner.run(
+                interface.begin_task,
+                task=WorkerTask(task_id=task_id),
+                pass_through_headers=get_passthrough_headers(ws),
+            )
+            async for evt in events:
+                if evt.task_id != task_id:
+                    continue
+                LOGGER.debug("Event: %s", evt)
+                await ws.send_text(Update(data=evt).model_dump_json())
+                if isinstance(evt, WorkerEvent) and evt.is_complete():
+                    LOGGER.debug("End of stream")
+                    break
+    except WorkerBusyError:
+        LOGGER.error("Worker was busy")
+        await ws.send_text(ServerBusy().model_dump_json())
+        await ws.close(code=WS_1013_TRY_AGAIN_LATER, reason="Worker busy")
+    except WebSocketDisconnect:
+        LOGGER.info("Client disconnected")
+        runner.run(
+            interface.cancel_active_task, failure=True, reason="Client disconnected"
+        )
+    else:
+        LOGGER.info("Plan complete")
+        await ws.close()
 
 
 @start_as_current_span(TRACER, "config")

@@ -1,10 +1,11 @@
 import json
 import logging
-from collections.abc import Callable, Mapping
-from typing import Any, Literal, TypeVar
+from collections.abc import Callable, Iterable, Mapping
+from functools import partialmethod
+from http import HTTPStatus
+from typing import Any, Literal
 
 import requests
-from fastapi import status
 from observability_utils.tracing import (
     get_context_propagator,
     get_tracer,
@@ -12,11 +13,14 @@ from observability_utils.tracing import (
 )
 from pydantic import BaseModel, TypeAdapter, ValidationError
 from pydantic_core import PydanticSerializationError
+from websockets.exceptions import InvalidStatus
+from websockets.sync.client import connect
 
 from blueapi import __version__
-from blueapi.client import client
+from blueapi.client.protocols import ClientObjectRef
+from blueapi.client.session import JWTAuth, TokenSource
 from blueapi.config import RestConfig
-from blueapi.service.authentication import JWTAuth, TokenSource
+from blueapi.core.bluesky_types import DataEvent
 from blueapi.service.model import (
     DeviceModel,
     DeviceResponse,
@@ -31,13 +35,23 @@ from blueapi.service.model import (
     TasksListResponse,
     WorkerTask,
 )
+from blueapi.service.protocol import (
+    ControlResponse,
+    InvalidArgs,
+    PlanNotFound,
+    ServerBusy,
+    Submit,
+    Unauthorized,
+    Update,
+)
 from blueapi.worker import TrackableTask, WorkerState
-
-T = TypeVar("T")
+from blueapi.worker.event import ProgressEvent, WorkerEvent
 
 TRACER = get_tracer("rest")
 
 LOGGER = logging.getLogger(__name__)
+
+USER_AGENT = f"blueapi cli {__version__}"
 
 
 class BlueskyRequestError(Exception):
@@ -86,8 +100,8 @@ class NoContentError(Exception):
 
 class ParameterError(BaseModel):
     loc: list[str | int]
-    msg: str
-    type: str
+    msg: str | None
+    type: str | None
     input: Any
 
     def field(self):
@@ -99,10 +113,12 @@ class ParameterError(BaseModel):
                 return f"Missing value for {self.field()!r}"
             case "extra_forbidden":
                 return f"Unexpected field {self.field()!r}"
-            case _:
+            case _ if self.loc[2:]:
                 return (
                     f"Invalid value {self.input!r} for field {self.field()}: {self.msg}"
                 )
+            case _:
+                return self.msg or "Unknown error"
 
 
 class InvalidParametersError(Exception):
@@ -199,29 +215,29 @@ class BlueapiRestClient:
         self._pool = requests.Session()
 
     def get_plans(self) -> PlanResponse:
-        return self._request_and_deserialize("/plans", PlanResponse)
+        return self._request_v1("/plans", PlanResponse)
 
     def get_plan(self, name: str) -> PlanModel:
         try:
-            return self._request_and_deserialize(f"/plans/{name}", PlanModel)
+            return self._request_v1(f"/plans/{name}", PlanModel)
         except NotFoundError as e:
             raise UnknownPlanError(404, f"Plan '{name}' not found") from e
 
     def get_devices(self) -> DeviceResponse:
-        return self._request_and_deserialize("/devices", DeviceResponse)
+        return self._request_v1("/devices", DeviceResponse)
 
     def get_device(self, name: str) -> DeviceModel:
-        return self._request_and_deserialize(f"/devices/{name}", DeviceModel)
+        return self._request_v1(f"/devices/{name}", DeviceModel)
 
     def get_state(self) -> WorkerState:
-        return self._request_and_deserialize("/worker/state", WorkerState)
+        return self._request_v1("/worker/state", WorkerState)
 
     def set_state(
         self,
         state: Literal[WorkerState.RUNNING, WorkerState.PAUSED],
         defer: bool | None = False,
     ):
-        return self._request_and_deserialize(
+        return self._request_v1(
             "/worker/state",
             target_type=WorkerState,
             method="PUT",
@@ -229,16 +245,16 @@ class BlueapiRestClient:
         )
 
     def get_task(self, task_id: str) -> TrackableTask:
-        return self._request_and_deserialize(f"/tasks/{task_id}", TrackableTask)
+        return self._request_v1(f"/tasks/{task_id}", TrackableTask)
 
     def get_all_tasks(self) -> TasksListResponse:
-        return self._request_and_deserialize("/tasks", TasksListResponse)
+        return self._request_v1("/tasks", TasksListResponse)
 
     def get_active_task(self) -> WorkerTask:
-        return self._request_and_deserialize("/worker/task", WorkerTask)
+        return self._request_v1("/worker/task", WorkerTask)
 
     def create_task(self, task: TaskRequest) -> TaskResponse:
-        return self._request_and_deserialize(
+        return self._request_v1(
             "/tasks",
             TaskResponse,
             method="POST",
@@ -247,12 +263,10 @@ class BlueapiRestClient:
         )
 
     def clear_task(self, task_id: str) -> TaskResponse:
-        return self._request_and_deserialize(
-            f"/tasks/{task_id}", TaskResponse, method="DELETE"
-        )
+        return self._request_v1(f"/tasks/{task_id}", TaskResponse, method="DELETE")
 
     def update_worker_task(self, task: WorkerTask) -> WorkerTask:
-        return self._request_and_deserialize(
+        return self._request_v1(
             "/worker/task",
             WorkerTask,
             method="PUT",
@@ -264,7 +278,7 @@ class BlueapiRestClient:
         state: Literal[WorkerState.ABORTING, WorkerState.STOPPING],
         reason: str | None = None,
     ):
-        return self._request_and_deserialize(
+        return self._request_v1(
             "/worker/state",
             target_type=WorkerState,
             method="PUT",
@@ -272,12 +286,10 @@ class BlueapiRestClient:
         )
 
     def get_environment(self) -> EnvironmentResponse:
-        return self._request_and_deserialize("/environment", EnvironmentResponse)
+        return self._request_v1("/environment", EnvironmentResponse)
 
     def delete_environment(self) -> EnvironmentResponse:
-        return self._request_and_deserialize(
-            "/environment", EnvironmentResponse, method="DELETE"
-        )
+        return self._request_v1("/environment", EnvironmentResponse, method="DELETE")
 
     def get_oidc_config(self) -> OIDCConfig | None:
         try:
@@ -289,14 +301,14 @@ class BlueapiRestClient:
     def get_python_environment(
         self, name: str | None = None, source: SourceInfo | None = None
     ) -> PythonEnvironmentResponse:
-        return self._request_and_deserialize(
+        return self._request_v1(
             "/python_environment",
             PythonEnvironmentResponse,
             params={"name": name, "source": source},
         )
 
     @start_as_current_span(TRACER, "method", "data", "suffix")
-    def _request_and_deserialize(
+    def _request_and_deserialize[T](
         self,
         suffix: str,
         target_type: type[T],
@@ -304,17 +316,19 @@ class BlueapiRestClient:
         method="GET",
         get_exception: Callable[[requests.Response], Exception | None] = _exception,
         params: Mapping[str, Any] | None = None,
+        base_api: str = "",
     ) -> T:
-        url = self._config.url.unicode_string().removesuffix("/") + suffix
+        url = self._config.url.unicode_string().removesuffix("/") + base_api + suffix
         # Get the trace context to propagate to the REST API
-        carr = get_context_propagator()
+        headers = get_context_propagator()
+        headers["User-Agent"] = USER_AGENT
         try:
             response = self._pool.request(
                 method,
                 url,
                 json=data,
                 params=params,
-                headers=carr,
+                headers=headers,
                 auth=JWTAuth(self._token_source),
             )
         except requests.exceptions.ConnectionError as ce:
@@ -322,7 +336,7 @@ class BlueapiRestClient:
         exception = get_exception(response)
         if exception is not None:
             raise exception
-        if response.status_code == status.HTTP_204_NO_CONTENT:
+        if response.status_code == HTTPStatus.NO_CONTENT:
             raise NoContentError(target_type)
         if (server_version := response.headers.get("x-blueapi-version")) is not None:
             from packaging.version import Version
@@ -339,6 +353,54 @@ class BlueapiRestClient:
             _response_json(response)
         )
         return deserialized
+
+    _request_v1 = partialmethod(_request_and_deserialize, base_api="/api/v1")
+
+    def run_blocking(
+        self, req: TaskRequest
+    ) -> Iterable[DataEvent | WorkerEvent | ProgressEvent]:
+        url = self._config.ws_address.unicode_string().rstrip("/") + "/api/v2/run_plan"
+        headers = get_context_propagator()
+        if self._token_source:
+            auth = self._token_source.get_valid_access_token()
+            headers["Authorization"] = f"Bearer {auth}"
+        try:
+            with connect(
+                url,
+                additional_headers=headers,
+                user_agent_header=USER_AGENT,
+            ) as ws:
+                ws.send(Submit(task=req).model_dump_json(fallback=_task_model_fallback))
+                for message in ws:
+                    event = ControlResponse.validate_json(message)
+                    match event:
+                        case Update(data=data):
+                            yield data
+                        case InvalidArgs(errors=errors):
+                            raise InvalidParametersError(
+                                [
+                                    ParameterError(
+                                        loc=e.loc, msg=e.msg, type=e.type, input=e.input
+                                    )
+                                    for e in errors
+                                ]
+                            )
+                        case PlanNotFound(plan_name=name):
+                            raise UnknownPlanError(message=name)
+                        case ServerBusy():
+                            raise BlueskyRemoteControlError(409, "Server is busy")
+                        case Unauthorized():
+                            raise UnauthorisedAccessError(
+                                403, "Not authorized to submit task"
+                            )
+        except InvalidStatus as istat:
+            match istat.response.status_code:
+                case 401 | 403:
+                    raise UnauthorisedAccessError() from None
+                case _:
+                    raise BlueskyRemoteControlError() from istat
+        except ConnectionRefusedError as cre:
+            raise ServiceUnavailableError() from cre
 
 
 # https://github.com/DiamondLightSource/blueapi/issues/1256 - remove before 2.0
@@ -369,6 +431,6 @@ class ServiceUnavailableError(Exception):
 
 def _task_model_fallback(obj: Any) -> Any:
     """Fallback method for serializing TaskRequests"""
-    if isinstance(obj, client.DeviceRef):
+    if isinstance(obj, ClientObjectRef):
         return obj.name
     raise PydanticSerializationError(f"Object of type {type(obj)} not serializable")

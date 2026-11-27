@@ -115,12 +115,16 @@
                 "persistentVolume": {
                     "type": "object",
                     "properties": {
+                        "customName": {
+                            "description": "May be set to create or use a PVC named `ixx-blueapi-scratch-{customName}-a.b.c`",
+                            "type": "string"
+                        },
                         "enabled": {
                             "description": "Whether to use a persistent volume in the cluster or check out onto the mounted host filesystem If persistentVolume.enabled: False, mounts scratch.root as scratch.root in the container",
                             "type": "boolean"
                         },
                         "existingClaimName": {
-                            "description": "May be set to an existing persistent volume claim to re-use the volume, else a new one is created for each blueapi release",
+                            "description": "Deprecated. May be set to an existing persistent volume claim to re-use the volume, else a new one is created for each blueapi release",
                             "type": "string"
                         },
                         "size": {
@@ -207,6 +211,9 @@
                         "cpu": {
                             "type": "string"
                         },
+                        "ephemeral-storage": {
+                            "type": "string"
+                        },
                         "memory": {
                             "type": "string"
                         }
@@ -216,6 +223,9 @@
                     "type": "object",
                     "properties": {
                         "cpu": {
+                            "type": "string"
+                        },
+                        "ephemeral-storage": {
                             "type": "string"
                         },
                         "memory": {
@@ -710,10 +720,12 @@
             "$id": "OpaConfig",
             "title": "OpaConfig",
             "type": "object",
-            "required": [
-                "tiled_service_account_check"
-            ],
             "properties": {
+                "admin_check": {
+                    "title": "Admin Check",
+                    "default": "admin/admin",
+                    "type": "string"
+                },
                 "audience": {
                     "title": "Audience",
                     "default": "account",
@@ -727,8 +739,14 @@
                     "maxLength": 2083,
                     "minLength": 1
                 },
+                "submit_task_check": {
+                    "title": "Submit Task Check",
+                    "default": "blueapi/write_to_beamline_visit",
+                    "type": "string"
+                },
                 "tiled_service_account_check": {
                     "title": "Tiled Service Account Check",
+                    "default": "blueapi/tiled_service_account_for_beamline",
                     "type": "string"
                 }
             },
@@ -837,6 +855,12 @@
                     "title": "Target Revision",
                     "description": "Revision (branch or tag) to check out when cloning - defaults to remote's HEAD. If a tag is used, the repo will be left in a 'detached head' state.",
                     "type": "string"
+                },
+                "use_uv_lock": {
+                    "title": "Use Uv Lock",
+                    "description": "Install this repository with `uv sync` from its committed uv.lock. Designed for when you have tested your code against a set of dependencies and want them not to move between restarts, e.g. a beamline repository such as village_bluesky. At most one repository may set this. It is installed first; every other repository (e.g. dodal) is then installed editable without its dependencies, so the locked versions are kept.",
+                    "default": false,
+                    "type": "boolean"
                 }
             },
             "additionalProperties": false

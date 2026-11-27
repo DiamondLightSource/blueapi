@@ -7,7 +7,7 @@ from enum import StrEnum
 from functools import cached_property
 from pathlib import Path
 from string import Template
-from typing import Annotated, Any, ClassVar, Generic, Literal, Self, TypeVar, cast
+from typing import Annotated, Any, ClassVar, Literal, Self, cast
 
 import requests
 import yaml
@@ -22,6 +22,7 @@ from pydantic import (
     TypeAdapter,
     UrlConstraints,
     ValidationError,
+    WebsocketUrl,
     field_validator,
     model_validator,
 )
@@ -170,6 +171,22 @@ class RestConfig(BlueapiBaseModel):
     url: HttpUrl = HttpUrl("http://localhost:8000")
     cors: CORSConfig | None = None
 
+    @property
+    def ws_address(self) -> WebsocketUrl:
+        api = self.url
+        if api.host is None:
+            # type hints say it could be None but not possible to construct
+            # HttpUrl without host
+            raise ValueError("No host configured")  # pragma: no cover
+        scheme = "ws" if api.scheme == "http" else "wss"
+
+        # HttpUrl adds "/" to the start of paths, even if none was specified so
+        # remove existing leading '/' to prevent duplication
+        path = (api.path or "").removeprefix("/")
+        return WebsocketUrl.build(
+            scheme=scheme, host=api.host, port=api.port, path=path
+        )
+
 
 class ScratchRepository(BlueapiBaseModel):
     name: str = Field(
@@ -191,6 +208,19 @@ class ScratchRepository(BlueapiBaseModel):
         # using default_factory instead of default means the schema doesn't
         # include an invalid value
         default_factory=lambda: None,
+    )
+
+    use_uv_lock: bool = Field(
+        description=(
+            "Install this repository with `uv sync` from its committed uv.lock. "
+            "Designed for when you have tested your code against a set of "
+            "dependencies and want them not to move between restarts, e.g. a "
+            "beamline repository such as village_bluesky. At most one repository "
+            "may set this. It is installed first; every other repository (e.g. "
+            "dodal) is then installed editable without its dependencies, so the "
+            "locked versions are kept."
+        ),
+        default=False,
     )
 
     @field_validator("remote_url")
@@ -220,6 +250,23 @@ class ScratchConfig(BlueapiBaseModel):
         default_factory=list,
     )
 
+    @property
+    def locked_repo(self) -> Path | None:
+        """Path to the repository with use_uv_lock set, if any."""
+        for repo in self.repositories:
+            if repo.use_uv_lock:
+                return self.root / repo.name
+        return None
+
+    @model_validator(mode="after")
+    def check_single_uv_lock(self) -> Self:
+        locked = [repo.name for repo in self.repositories if repo.use_uv_lock]
+        if len(locked) > 1:
+            raise ValueError(
+                f"Only one repository may set use_uv_lock, found: {locked}"
+            )
+        return self
+
 
 class OIDCConfig(BlueapiBaseModel):
     well_known_url: str | None = Field(
@@ -236,26 +283,20 @@ class OIDCConfig(BlueapiBaseModel):
 
     @model_validator(mode="after")
     def check_urls(self) -> Self:
-        if self.issuer is None and self.well_known_url is None:
+        if self.issuer is None and self.__dict__.get("well_known_url") is None:
             raise ValueError("Please provide 'OIDCConfig.issuer'")
-        if self.well_known_url:
+        if self.__dict__.get("well_known_url"):
             LOGGER.warning(
-                DeprecationWarning(
-                    "OIDCConfig.well_known_url is deprecated, "
-                    "Please use OIDCConfig.issuer"
-                ),
+                "OIDCConfig.well_known_url is deprecated, Please use OIDCConfig.issuer"
             )
         return self
 
     @cached_property
     def _well_known_url(self) -> str:
         if self.issuer:
-            if self.well_known_url:
+            if self.__dict__.get("well_known_url"):
                 LOGGER.warning(
-                    DeprecationWarning(
-                        "well_known_url and issuer are both set. "
-                        "Defaulting to issuer URL"
-                    ),
+                    "well_known_url and issuer are both set. Defaulting to issuer URL"
                 )
             return self.issuer + "/.well-known/openid-configuration"
         return cast(str, self.well_known_url)
@@ -312,7 +353,9 @@ class Tag(StrEnum):
 class OpaConfig(BlueapiBaseModel):
     root: HttpUrl = HttpUrl("http://localhost:8181")
     audience: str = "account"
-    tiled_service_account_check: str
+    tiled_service_account_check: str = "blueapi/tiled_service_account_for_beamline"
+    submit_task_check: str = "blueapi/write_to_beamline_visit"
+    admin_check: str = "admin/admin"
 
 
 class ApplicationConfig(BlueapiBaseModel):
@@ -322,7 +365,7 @@ class ApplicationConfig(BlueapiBaseModel):
     """
 
     #: API version to publish in OpenAPI schema
-    REST_API_VERSION: ClassVar[str] = "1.4.1"
+    REST_API_VERSION: ClassVar[str] = "1.6.1"
 
     LICENSE_INFO: ClassVar[dict[str, str]] = {
         "name": "Apache 2.0",
@@ -373,10 +416,7 @@ class ApplicationConfig(BlueapiBaseModel):
         return False
 
 
-C = TypeVar("C", bound=BaseModel)
-
-
-class ConfigLoader(Generic[C]):
+class ConfigLoader[C: BaseModel]:
     """
     Small utility class for loading config from various sources.
     You must define a config schema as a dataclass (or series of

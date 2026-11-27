@@ -301,13 +301,21 @@
                     "type": "string"
                 },
                 "tiled_service_account_check": {
+                    "default": "blueapi/tiled_service_account_for_beamline",
                     "title": "Tiled Service Account Check",
+                    "type": "string"
+                },
+                "submit_task_check": {
+                    "default": "blueapi/write_to_beamline_visit",
+                    "title": "Submit Task Check",
+                    "type": "string"
+                },
+                "admin_check": {
+                    "default": "admin/admin",
+                    "title": "Admin Check",
                     "type": "string"
                 }
             },
-            "required": [
-                "tiled_service_account_check"
-            ],
             "title": "OpaConfig",
             "type": "object",
             "$id": "OpaConfig"
@@ -416,6 +424,12 @@
                     "description": "Revision (branch or tag) to check out when cloning - defaults to remote's HEAD. If a tag is used, the repo will be left in a 'detached head' state.",
                     "title": "Target Revision",
                     "type": "string"
+                },
+                "use_uv_lock": {
+                    "default": false,
+                    "description": "Install this repository with `uv sync` from its committed uv.lock. Designed for when you have tested your code against a set of dependencies and want them not to move between restarts, e.g. a beamline repository such as village_bluesky. At most one repository may set this. It is installed first; every other repository (e.g. dodal) is then installed editable without its dependencies, so the locked versions are kept.",
+                    "title": "Use Uv Lock",
+                    "type": "boolean"
                 }
             },
             "title": "ScratchRepository",

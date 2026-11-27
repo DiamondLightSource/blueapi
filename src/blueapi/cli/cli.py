@@ -8,7 +8,7 @@ from collections.abc import Callable
 from functools import wraps
 from pathlib import Path
 from pprint import pprint
-from typing import Any, ParamSpec, TypeGuard, TypeVar, cast
+from typing import Any, TypeGuard, cast
 
 import click
 from bluesky.callbacks.best_effort import BestEffortCallback
@@ -31,13 +31,13 @@ from blueapi.client.rest import (
     UnauthorisedAccessError,
     UnknownPlanError,
 )
+from blueapi.client.session import SessionCacheManager, SessionManager
 from blueapi.config import (
     ApplicationConfig,
     ConfigLoader,
 )
 from blueapi.core import OTLP_EXPORT_ENABLED, DataEvent
 from blueapi.log import set_up_logging
-from blueapi.service.authentication import SessionCacheManager, SessionManager
 from blueapi.service.model import DeviceResponse, PlanResponse, SourceInfo, TaskRequest
 from blueapi.worker import ProgressEvent, WorkerEvent
 from blueapi.worker.event import TaskError, TaskResult
@@ -69,6 +69,26 @@ class ParametersType(ParamType):
                 self.fail("Parameters must be a JSON object with string keys")
             except json.JSONDecodeError as jde:
                 self.fail(f"Parameters are not valid JSON: {jde}")
+        else:
+            return super().convert(value, param, ctx)
+
+
+class PositionalArgType(ParamType):
+    """CLI input parameter to accept a JSON value as a list of positional args"""
+
+    name = "PositionalArgs"
+
+    def convert(
+        self, value: Any | None, param: Parameter | None, ctx: Context | None
+    ) -> Any:
+        if isinstance(value, str):
+            try:
+                args = json.loads(value)
+                if isinstance(args, list):
+                    return args
+                self.fail("Positional arguments should be a list of arguments")
+            except json.JSONDecodeError as jde:
+                self.fail(f"Argument is not valid JSON: {jde}")
         else:
             return super().convert(value, param, ctx)
 
@@ -144,6 +164,13 @@ def main(
         print("Please invoke subcommand!")
 
 
+def _missing_server_extra(e: ImportError) -> ClickException:
+    return ClickException(
+        f"{e.name} is not installed, it is needed to run the server. "
+        "Install it with: pip install blueapi[server]"
+    )
+
+
 @main.command(name="schema")
 @click.option("-o", "--output", type=Path, help="Path to file to save the schema")
 @click.option(
@@ -157,12 +184,15 @@ def schema(output: Path | None = None, update: bool = False) -> None:
     """Only import the service functions when starting the service or generating
     the schema, not the controller as a new FastAPI app will be started each time.
     """
-    from blueapi.service.openapi import (
-        DOCS_SCHEMA_LOCATION,
-        generate_schema,
-        print_schema_as_yaml,
-        write_schema_as_yaml,
-    )
+    try:
+        from blueapi.service.openapi import (
+            DOCS_SCHEMA_LOCATION,
+            generate_schema,
+            print_schema_as_yaml,
+            write_schema_as_yaml,
+        )
+    except ImportError as e:
+        raise _missing_server_extra(e) from e
 
     """Generate the schema for the REST API"""
     schema = generate_schema()
@@ -209,7 +239,10 @@ def start_application(obj: dict):
     """Only import the service functions when starting the service or generating
     the schema, not the controller as a new FastAPI app will be started each time.
     """
-    from blueapi.service.main import start
+    try:
+        from blueapi.service.main import start
+    except ImportError as e:
+        raise _missing_server_extra(e) from e
 
     """
     Set up basic automated instrumentation for the FastAPI app, creating the
@@ -241,11 +274,7 @@ def controller(ctx: click.Context, output: str) -> None:
     ctx.obj["client"] = BlueapiClient.from_config(config)
 
 
-P = ParamSpec("P")
-T = TypeVar("T")
-
-
-def check_connection(func: Callable[P, T]) -> Callable[P, T]:
+def check_connection[**P, T](func: Callable[P, T]) -> Callable[P, T]:
     @wraps(func)
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
         try:
@@ -322,6 +351,37 @@ def listen_to_events(obj: dict) -> None:
 @click.argument("name", type=str)
 @click.argument("parameters", type=ParametersType(), default={}, required=False)
 @click.option(
+    "-a",
+    "--args",
+    type=PositionalArgType(),
+    default=[],
+    required=False,
+    help=textwrap.dedent("""\
+        Arguments to be passed to the plan as positional arguments.
+
+        This should be passed as a single string representing a JSON array and
+        may need quoting in some shells, eg
+
+            --args '[1, 2, "foo"]'
+        """),
+)
+@click.option(
+    "--ws/--stomp",
+    type=bool,
+    is_flag=True,
+    default=None,  # the classic three-state boolean
+    help=textwrap.dedent("""
+        Method used to monitor the progress of plans when run in the foreground.
+        --stomp requires stomp configuration, --ws uses the (currently experimental)
+        websocket connection.
+
+        If neither is specified, stomp is used if configuration is present and
+        websockets are used if not.
+
+        Has no effect if --bg is also passed as the plan will not be monitored.
+        """),
+)
+@click.option(
     "--foreground/--background", "--fg/--bg", type=bool, is_flag=True, default=True
 )
 @click.option(
@@ -348,19 +408,21 @@ def run_plan(
     name: str,
     timeout: float | None,
     foreground: bool,
+    ws: bool | None,
     instrument_session: str,
+    args: list[Any],
     parameters: TaskParameters,
 ) -> None:
     """Run a plan with parameters
 
     To run in the foreground and block until it is complete, stomp
-    configuration is required. Without stomp configuration, '--bg' can be used
-    to start a plan in the background.
+    configuration or the experimental --ws flag is required. Without stomp
+    configuration, '--bg' can be used to start a plan in the background.
     """
 
     client = cast(BlueapiClient, obj["client"])
     task = TaskRequest(
-        name=name, params=parameters, instrument_session=instrument_session
+        name=name, args=args, params=parameters, instrument_session=instrument_session
     )
 
     try:
@@ -374,12 +436,24 @@ def run_plan(
                 elif isinstance(event, DataEvent):
                     callback(event.name, event.doc)
 
-            resp = client.run_task(task, on_event=on_event)
+            client.add_callback(on_event)
+
+            if ws is None:
+                # no preference was given so use whichever we have config for
+                resp = client.run_task(task)
+            elif ws:
+                resp = client.run_blocking(task)
+            else:
+                resp = client.run_stomp(task)
+
             match resp.result:
                 case TaskResult(result=None, type="NoneType"):
                     print("Plan succeeded")
                 case TaskResult(result=None, type=t):
-                    print(f"Plan returned unserializable result of type '{t}'")
+                    print(
+                        f"Plan succeeded but returned "
+                        f"unserializable result of type '{t}'"
+                    )
                 case TaskResult(result=r):
                     print(f"Plan succeeded: {r}")
                 case TaskError(type=exc, message=m):

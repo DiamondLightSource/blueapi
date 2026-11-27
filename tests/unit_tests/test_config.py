@@ -12,13 +12,16 @@ import pytest
 import responses
 import yaml
 from bluesky_stomp.models import BasicAuthentication
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, WebsocketUrl
 
 from blueapi.config import (
     CONFIG_SCHEMA_LOCATION,
     ApplicationConfig,
     ConfigLoader,
     OIDCConfig,
+    RestConfig,
+    ScratchConfig,
+    ScratchRepository,
     generate_config_schema,
 )
 from blueapi.utils import InvalidConfigError
@@ -210,17 +213,12 @@ def temp_yaml_config_file(
     config_data = request.param
 
     # Create a temporary YAML file with the configuration
-    with tempfile.NamedTemporaryFile(
-        suffix=".yaml", mode="w", delete=False
-    ) as temp_yaml_file:
+    with tempfile.NamedTemporaryFile(suffix=".yaml", mode="w") as temp_yaml_file:
         yaml.dump(config_data, temp_yaml_file)
         temp_yaml_file_path = temp_yaml_file.name
 
-    # Provide the path and the config data
-    yield Path(temp_yaml_file_path), config_data
-
-    # Cleanup after test execution
-    os.remove(temp_yaml_file_path)
+        # Provide the path and the config data
+        yield Path(temp_yaml_file_path), config_data
 
 
 # Parameterized test to run with different configurations
@@ -337,6 +335,7 @@ def test_config_yaml_parsed(temp_yaml_config_file):
                     {
                         "name": "dodal",
                         "remote_url": "https://github.com/DiamondLightSource/dodal.git",
+                        "use_uv_lock": False,
                     }
                 ],
             },
@@ -344,6 +343,8 @@ def test_config_yaml_parsed(temp_yaml_config_file):
                 "root": "http://opa.example.com/",
                 "audience": "account",
                 "tiled_service_account_check": "v1/tiled_service_account",
+                "submit_task_check": "v1/submit_task",
+                "admin_check": "v1/admin_check",
             },
         },
         {
@@ -398,6 +399,7 @@ def test_config_yaml_parsed(temp_yaml_config_file):
                     {
                         "name": "dodal",
                         "remote_url": "https://github.com/DiamondLightSource/dodal.git",
+                        "use_uv_lock": False,
                     }
                 ],
             },
@@ -569,3 +571,51 @@ def test_issuer_url_preferred_over_well_known_url(caplog):
             oidc._well_known_url == "issuer_url" + "/.well-known/openid-configuration"
         )
     assert "well_known_url and issuer are both set" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "url,ws_url",
+    [
+        ("http://localhost:8000", "ws://localhost:8000"),
+        ("https://localhost:8000", "wss://localhost:8000"),
+    ],
+)
+def test_ws_address(url: str, ws_url: str):
+    conf = RestConfig.model_validate({"url": url})
+    assert conf.ws_address == WebsocketUrl(ws_url)
+
+
+def test_scratch_config_locked_repo_none_by_default():
+    config = ScratchConfig(
+        root=Path("/tmp/scratch"),
+        repositories=[ScratchRepository(name="dodal", remote_url="https://a.com/d")],
+    )
+    assert config.locked_repo is None
+
+
+def test_scratch_config_locked_repo():
+    config = ScratchConfig(
+        root=Path("/tmp/scratch"),
+        repositories=[
+            ScratchRepository(name="dodal", remote_url="https://a.com/d"),
+            ScratchRepository(
+                name="village_bluesky", remote_url="https://a.com/v", use_uv_lock=True
+            ),
+        ],
+    )
+    assert config.locked_repo == Path("/tmp/scratch/village_bluesky")
+
+
+def test_scratch_config_rejects_multiple_locked_repos():
+    with pytest.raises(ValueError, match="Only one repository may set use_uv_lock"):
+        ScratchConfig(
+            root=Path("/tmp/scratch"),
+            repositories=[
+                ScratchRepository(
+                    name="a", remote_url="https://a.com/a", use_uv_lock=True
+                ),
+                ScratchRepository(
+                    name="b", remote_url="https://a.com/b", use_uv_lock=True
+                ),
+            ],
+        )

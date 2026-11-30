@@ -275,6 +275,7 @@ class BlueskyContext:
             )  # include_children=False so only register top-level devices not children
             registered_devices.append(name)
 
+        #now that top level devices have been registered, register their child devices
         self._register_children(*(self.devices[name] for name in registered_devices))
 
         if errs := build_result.build_errors:

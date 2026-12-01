@@ -18,6 +18,8 @@ reviews:
       enabled: false
     resolve_merge_conflict:
       enabled: false
+  # Do not comment to say it's not going to comment
+  review_status: false
 chat:
   # Do not automatically reply to comments on the PR
   auto_reply: false

@@ -39,6 +39,7 @@ from pydantic import TypeAdapter, ValidationError
 from pydantic.json_schema import SkipJsonSchema
 from pytest import LogCaptureFixture
 
+from blueapi import __version__
 from blueapi.config import (
     ApplicationConfig,
     DeviceManagerSource,
@@ -529,6 +530,11 @@ def test_add_devices_and_plans_from_modules_with_config(
     )
     assert_fake_device_module_registered(empty_context)
     assert EXPECTED_PLANS == empty_context.plans.keys()
+
+
+def test_blueapi_version_present_in_metadata(empty_context: BlueskyContext):
+    versions = empty_context.run_engine.md["versions"]
+    assert versions["blueapi"] == __version__
 
 
 def test_add_metadata_with_config(

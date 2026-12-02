@@ -4,6 +4,13 @@ components:
       additionalProperties: false
       description: Representation of a device
       properties:
+        children:
+          additionalProperties:
+            $ref: '#/components/schemas/DeviceModel'
+          description: Direct children that a device has, with attribute as a key
+            with the value of the child deviceModel as the value
+          title: Children
+          type: object
         name:
           description: Name of the device
           title: Name

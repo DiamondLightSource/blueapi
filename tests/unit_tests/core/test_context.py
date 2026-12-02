@@ -481,30 +481,27 @@ def test_register_device_can_register_only_top_level_device(
 def test_registering_top_level_devices_takes_precedence(empty_context: BlueskyContext):
     stage = Stage(name="stage")
     motor = SimMotor(
-        name="stage-x-velocity"
-    )  # should take precedence over child device of stage which would also be
-    # "stage-x-velocity"
-    sdm = StaticDeviceManager(devices={"stage": stage, "stage-x-velocity": motor})
+        name="stage-x"
+    )  # should take precedence over child device of stage which would also be "stage-x"
+    # two-layer collision test:
+    # 1. top level motor called 'stage-x' with child of stage (stage.x)
+    # 2. child of motor (stage-x-velocity) with grandchild of stage (stage.x.velocity)
+    sdm = StaticDeviceManager(devices={"stage": stage, "stage-x": motor})
     empty_context.with_device_manager(sdm)
 
-    assert empty_context.devices["stage-x"].device is stage.x
-    assert empty_context.devices["stage-x-velocity"].device is motor
+    assert empty_context.devices["stage-x"].device is motor
+    assert empty_context.devices["stage-x-velocity"].device is motor.velocity
     assert empty_context.devices["stage-x-velocity"].device is not stage.x.velocity
-    assert empty_context.devices["stage-x-position"].device is stage.x.position
     assert empty_context.devices["stage-y-velocity"].device is stage.y.velocity
-    # child devices of stage that clash with motor children not registered
-    # so stage-x-velocity is the motor and would clash with stage.x.velocity
-    # but stage-y-position (stage.y.position) has no name clash with any motor child
-    # device so still gets registered under stage
+    # child devices of stage that clash with motor children not registered under stage
+
     assert empty_context.devices.keys() == {
         "stage",
-        "stage-x-velocity",
         "stage-x",
         "stage-y",
-        "stage-x-velocity-velocity",
-        "stage-x-velocity-acceleration_time",
-        "stage-x-velocity-user_setpoint",
-        "stage-x-position",
+        "stage-x-velocity",
+        "stage-x-acceleration_time",
+        "stage-x-user_setpoint",
         "stage-y-position",
         "stage-y-velocity",
     }
@@ -526,19 +523,39 @@ def test_top_level_device_name_collision_with_device_manager(
     }  # children of original stage not registered
 
 
-def test_nested_tree_structure_of_devices(empty_context: BlueskyContext):
+def test_name_collision_with_register_device(
+    empty_context: BlueskyContext, caplog: LogCaptureFixture
+):
     stage = Stage(name="stage")
-    motor = SimMotor(name="motor")
+    empty_context.register_device(
+        stage
+    )  # will register children devices incl stage-x-velocity
 
-    sdm = StaticDeviceManager(devices={"stage": stage, "motor": motor})
-    empty_context.with_device_manager(sdm)
-    # assert empty_context.devices["stage"].children ==
-    # {"stage-x": stage.x{"stage-x-velocity": stage-x-velocity}},
-    # {"stage-y": stage.y{"stage-y-velocity": stage-y-velocity}}
-    # {"motor":{"motor-velocity", "motor-acceleration_time", "motor-user_setpoint"}}
+    motor = SimMotor(name="stage-x-velocity")
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(
+        ValueError, match="Device name already registered: stage-x-velocity"
+    ):
+        empty_context.register_device(motor)
 
 
-# def test top level devices get registered first then child devices
+# def test_nested_tree_structure_of_devices(empty_context: BlueskyContext):
+#     stage = Stage(name="stage")
+#     motor = SimMotor(name="motor")
+
+#     sdm = StaticDeviceManager(devices={"stage": stage, "motor": motor})
+#     empty_context.with_device_manager(sdm)
+#     assert empty_context.devices["stage"].children == {}
+
+
+#     {"stage-x": ["stage.x"].children{"stage-x-velocity": stage-x-velocity}},
+#     {"stage-y": stage.y.children{"stage-y-velocity": stage-y-velocity}}
+
+#     #{"motor":{"motor-velocity", "motor-acceleration_time", "motor-user_setpoint"}}
+
+
+def test_register_devices_even_after_name_collision():
+    pass
 
 
 def test_child_device_usable_as_plan_argument(empty_context: BlueskyContext):

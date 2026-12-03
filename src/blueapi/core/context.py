@@ -224,7 +224,10 @@ class BlueskyContext:
                         )
                     self.with_device_manager(manager, mock)
 
-        self._register_children(*self.devices.values())
+        self._register_children(
+            *self.devices.values()
+        )  # to deal with multiple device managers, register children after all
+        # top level devices from all device managers have been registered
 
         if not self.devices:
             LOGGER.warning(
@@ -382,7 +385,11 @@ class BlueskyContext:
             if not isinstance(parent.device, AsyncDevice):
                 continue
             for attr, device in parent.device.children():
-                if device.name and (child := self._add_device(device.name, device)):
+                if device.name:
+                    child = self._add_device(device.name, device)
+                    if child is None:
+                        child = BlueapiDevice(device.name, device)
+
                     child.parent = parent
                     parent.children[attr] = child
                     buffer.append(child)

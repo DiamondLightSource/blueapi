@@ -121,8 +121,11 @@ def test_get_nonexistent_device(
 def test_get_child_device(mock_rest: Mock, client: BlueapiClient):
     mock_rest.get_devices.return_value = DeviceResponse(
         devices=[
-            DeviceModel(name="stage", protocols=[], children={"x": "stage-x"}),
-            DeviceModel(name="stage-x", protocols=[], children={}),
+            DeviceModel(
+                name="stage",
+                protocols=[],
+                children={"x": DeviceModel(name="stage-x", protocols=[])},
+            ),
         ]
     )
     stage = client.devices.stage

@@ -10,8 +10,8 @@ class DeviceCache:
     def __init__(self, rest: RestClientProtocol):
         self._rest = rest
         self._cache = {}
-        roots = [self._add_device(model) for model in rest.get_devices().devices]
-        for root in roots:
+        self._roots = [self._add_device(model) for model in rest.get_devices().devices]
+        for root in self._roots:
             if root.name.startswith("_"):
                 continue
             setattr(self, root.name, root)
@@ -48,10 +48,10 @@ class DeviceCache:
         return self[name]
 
     def __iter__(self):
-        return iter(self._cache.values())
+        return iter(self._roots)
 
     def __repr__(self) -> str:
-        return f"DeviceCache({len(self._cache)} devices)"
+        return f"DeviceCache({len(self._roots)} devices)"
 
     def _add_device(
         self,

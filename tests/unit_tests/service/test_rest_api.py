@@ -59,7 +59,7 @@ SUBMIT_REQUEST = {
     "kind": "submit",
     "task": {
         "name": "foo",
-        "params": {"one": "two"},
+        "kwargs": {"one": "two"},
         "instrument_session": "cm12345-1",
     },
 }
@@ -183,7 +183,7 @@ def test_rest_config_with_cors(
 ):
     task = TaskRequest(
         name="my-plan",
-        params={"id": "x"},
+        kwargs={"id": "x"},
         instrument_session=FAKE_INSTRUMENT_SESSION,
     )
     task_id = "f8424be3-203c-494e-b22f-219933b4fa67"
@@ -306,7 +306,7 @@ def test_get_non_existent_device_by_name(
 def test_create_task(mock_runner: Mock, client: TestClient, v1_api_base: str) -> None:
     task = TaskRequest(
         name="count",
-        params={"detectors": ["x"]},
+        kwargs={"detectors": ["x"]},
         instrument_session=FAKE_INSTRUMENT_SESSION,
     )
     task_id = str(uuid.uuid4())
@@ -326,7 +326,7 @@ def test_submit_task_requires_permission(
     access_token: str,
     v1_api_base: str,
 ):
-    task = TaskRequest(name="sleep", params={"time": 2}, instrument_session="cm12345-2")
+    task = TaskRequest(name="sleep", kwargs={"time": 2}, instrument_session="cm12345-2")
     client_with_opa.headers["Authorization"] = f"Bearer {access_token}"
     mock_opa_client.can_submit_task.side_effect = HTTPException(status_code=403)
     mock_runner.run.side_effect = RuntimeError("Task should not be submitted")
@@ -342,7 +342,7 @@ def test_create_task_inserts_auth_metadata(
 ) -> None:
     task = TaskRequest(
         name="count",
-        params={"detectors": ["x"]},
+        kwargs={"detectors": ["x"]},
         instrument_session=FAKE_INSTRUMENT_SESSION,
     )
     client_with_auth.follow_redirects = False
@@ -385,7 +385,7 @@ def test_create_task_parameter_error(
         "detail": [
             {
                 "input": None,
-                "loc": ["body", "params", "id"],
+                "loc": ["body", "kwargs", "id"],
                 "msg": "Field required",
                 "type": "missing",
             }
@@ -412,7 +412,7 @@ def test_create_task_parameter_type_error(
         "detail": [
             {
                 "input": None,
-                "loc": ["body", "params"],
+                "loc": ["body", "kwargs"],
                 "msg": "Some other error",
                 "type": "invalid",
             }
@@ -448,7 +448,7 @@ def test_put_plan_fails_if_not_idle(
 
 def test_get_tasks(mock_runner: Mock, client: TestClient, v1_api_base: str) -> None:
     tasks = [
-        TrackableTask(task_id="0", task=Task(name="sleep", params={"time": 0.0})),
+        TrackableTask(task_id="0", task=Task(name="sleep", kwargs={"time": 0.0})),
         TrackableTask(
             task_id="1",
             task=Task(name="first_task"),
@@ -470,7 +470,7 @@ def test_get_tasks(mock_runner: Mock, client: TestClient, v1_api_base: str) -> N
                 "is_pending": True,
                 "task": {
                     "name": "sleep",
-                    "params": {"time": 0.0},
+                    "kwargs": {"time": 0.0},
                     "metadata": {},
                 },
                 "outcome": None,
@@ -482,7 +482,7 @@ def test_get_tasks(mock_runner: Mock, client: TestClient, v1_api_base: str) -> N
                 "is_pending": True,
                 "task": {
                     "name": "first_task",
-                    "params": {},
+                    "kwargs": {},
                     "metadata": {},
                 },
                 "outcome": None,
@@ -515,7 +515,7 @@ def test_get_tasks_by_status(
                 "is_pending": False,
                 "task": {
                     "name": "third_task",
-                    "params": {},
+                    "kwargs": {},
                     "metadata": {},
                 },
                 "outcome": None,
@@ -685,7 +685,7 @@ def test_get_task(mock_runner: Mock, client: TestClient, v1_api_base: str):
         "is_pending": True,
         "task": {
             "name": "third_task",
-            "params": {},
+            "kwargs": {},
             "metadata": {
                 "foo": "bar",
             },
@@ -733,7 +733,7 @@ def test_get_all_tasks(mock_runner: Mock, client: TestClient, v1_api_base: str):
                 "task_id": task_id,
                 "task": {
                     "name": "third_task",
-                    "params": {},
+                    "kwargs": {},
                     "metadata": {},
                 },
                 "is_complete": False,

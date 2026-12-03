@@ -125,7 +125,7 @@ def task_factory(
 ) -> TaskRequest:
     return TaskRequest(
         name="sleep",
-        params={"time": time},
+        kwargs={"time": time},
         instrument_session=instrument_session
         if instrument_session
         else VALID_INSTRUMENT_SESSION[user],
@@ -368,7 +368,7 @@ def test_create_task_validation_error(rest_client: BlueapiRestClient):
         rest_client.create_task(
             TaskRequest(
                 name="Not-exists",
-                params={"Not-exists": 0.0},
+                kwargs={"Not-exists": 0.0},
                 instrument_session="Not-exists",
             )
         )
@@ -555,7 +555,7 @@ def test_delete_current_environment(client: BlueapiClient):
             TaskRequest(
                 name="count",
                 args=[["det"]],
-                params={"num": 3},
+                kwargs={"num": 3},
                 instrument_session=VALID_INSTRUMENT_SESSION[User.alice],
             ),
             User.alice,
@@ -564,7 +564,7 @@ def test_delete_current_environment(client: BlueapiClient):
         pytest.param(
             TaskRequest(
                 name="spec_scan",
-                params={
+                kwargs={
                     "detectors": ["det"],
                     "spec": {
                         "outer": {
@@ -660,7 +660,7 @@ def test_plan_runs(
     [
         TaskRequest(
             name="set_absolute",
-            params={
+            kwargs={
                 "movable": "stage.x",
                 "value": 1.0,
             },
@@ -681,11 +681,11 @@ def test_stub_runs(client_with_stomp: BlueapiClient, task: TaskRequest):
         (
             TaskRequest(
                 name="count",
-                params={"detectors": "det", "num": 3},  # detectors should be list
+                kwargs={"detectors": "det", "num": 3},  # detectors should be list
                 instrument_session=VALID_INSTRUMENT_SESSION[User.alice],
             ),
             ParameterError(
-                loc=["body", "params", "detectors"],
+                loc=["body", "kwargs", "detectors"],
                 msg="'str' instances are not allowed as a Sequence value",
                 type="sequence_str",
                 input="det",
@@ -695,7 +695,7 @@ def test_stub_runs(client_with_stomp: BlueapiClient, task: TaskRequest):
         (
             TaskRequest(
                 name="spec_scan",
-                params={
+                kwargs={
                     "detectors": ["det"],
                     "spec": {
                         "axis": "missing",  # doesn't exist
@@ -708,7 +708,7 @@ def test_stub_runs(client_with_stomp: BlueapiClient, task: TaskRequest):
                 instrument_session=VALID_INSTRUMENT_SESSION[User.bob],
             ),
             ParameterError(
-                loc=["body", "params", "spec", "Linspace", "axis"],
+                loc=["body", "kwargs", "spec", "Linspace", "axis"],
                 msg="Value error, Device missing cannot be found",
                 type="value_error",
                 input="missing",
@@ -752,7 +752,7 @@ def test_task_submission_after_invalid_task(client_with_stomp: BlueapiClient):
     res = client_with_stomp.run_task(
         TaskRequest(
             name="count",
-            params={
+            kwargs={
                 "detectors": [
                     "det",
                 ],

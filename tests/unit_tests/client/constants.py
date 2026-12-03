@@ -39,7 +39,7 @@ DEVICES = DeviceResponse(
     ]
 )
 DEVICE = DeviceModel(name="foo", protocols=[])
-TASK = TrackableTask(task_id="foo", task=Task(name="bar", params={}))
+TASK = TrackableTask(task_id="foo", task=Task(name="bar", kwargs={}))
 TASKS = TasksListResponse(tasks=[TASK])
 ACTIVE_TASK = WorkerTask(task_id="bar")
 ENVIRONMENT_ID = uuid.uuid4()

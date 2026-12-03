@@ -250,7 +250,7 @@ def test_run_task_with_task_request(bc: BlueapiClient):
     status = bc.run_task(
         TaskRequest(
             name="sleep",
-            params={"time": 0},
+            kwargs={"time": 0},
             instrument_session=bc.instrument_session,
         )
     )
@@ -262,7 +262,7 @@ def test_active_task_while_running(bc: BlueapiClient):
     response = bc.create_and_start_task(
         TaskRequest(
             name="sleep",
-            params={"time": 2},
+            kwargs={"time": 2},
             instrument_session=bc.instrument_session,
         )
     )
@@ -276,7 +276,7 @@ def test_active_task_while_running(bc: BlueapiClient):
 #     return bc.create_and_start_task(
 #         TaskRequest(
 #             name="sleep",
-#             params={"time": 2},
+#             kwargs={"time": 2},
 #             instrument_session=bc.instrument_session,
 #         )
 #     )

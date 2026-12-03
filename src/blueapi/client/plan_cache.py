@@ -78,7 +78,7 @@ class Plan:
         req = TaskRequest(
             name=self.name,
             args=list(args),
-            params=kwargs,
+            kwargs=kwargs,
             instrument_session=self._client.instrument_session,
         )
         try:

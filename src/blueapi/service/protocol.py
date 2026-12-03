@@ -72,7 +72,7 @@ class InvalidArgs(BaseModel):
     def from_parameter_error(cls, e: TaskParameterError) -> Self:
         errors = [
             ArgumentError(
-                loc=["body", "params", *err.get("loc", [])],
+                loc=["body", "kwargs", *err.get("loc", [])],
                 msg=err.get("msg", None),
                 type=err.get("type", None),
                 # Input is not listed as required but is useful to have if available

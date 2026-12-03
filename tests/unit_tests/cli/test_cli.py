@@ -209,7 +209,7 @@ def test_invalid_config_via_env(runner: CliRunner):
 def test_submit_plan(runner: CliRunner):
     body_data = {
         "name": "sleep",
-        "params": {"time": 5},
+        "kwargs": {"time": 5},
         "instrument_session": "cm12345-1",
     }
 
@@ -270,7 +270,7 @@ def test_run_plan(stomp_client: StompClient, runner: CliRunner):
             matchers.json_params_matcher(
                 {
                     "name": "sleep",
-                    "params": {"time": 3},
+                    "kwargs": {"time": 3},
                     "instrument_session": "cm12345-1",
                 }
             )
@@ -385,7 +385,7 @@ def test_run_plan_feedback(
     )
     bc.add_callback.assert_called_once()
     bc.run_task.assert_called_once_with(
-        TaskRequest(name="name", params={}, instrument_session="cm12345-1"),
+        TaskRequest(name="name", kwargs={}, instrument_session="cm12345-1"),
     )
     assert res.exit_code == 0
     assert res.stdout == message
@@ -399,7 +399,7 @@ def test_run_plan_background_without_stomp(runner: CliRunner):
             matchers.json_params_matcher(
                 {
                     "name": "sleep",
-                    "params": {"time": 3},
+                    "kwargs": {"time": 3},
                     "instrument_session": "cm12345-1",
                 }
             )
@@ -503,7 +503,7 @@ def test_can_pass_an_instrument_session_with_an_environment_variable(
     mock_create_task.assert_called_once_with(
         TaskRequest(
             name="sleep",
-            params={"time": 5.0},
+            kwargs={"time": 5.0},
             instrument_session="cm12345-1",
         )
     )
@@ -712,7 +712,7 @@ def test_env_reload_server_side_error(runner: CliRunner):
             InvalidParametersError(
                 errors=[
                     ParameterError(
-                        loc=["body", "params", "foo"],
+                        loc=["body", "kwargs", "foo"],
                         type="missing",
                         msg="Foo is missing",
                         input=None,
@@ -1517,6 +1517,6 @@ def test_run_ws_runs_blocking_plan(mock_client: Mock, runner: CliRunner):
     bc.add_callback.assert_called_once()
     bc.run_task.assert_not_called()
     bc.run_blocking.assert_called_once_with(
-        TaskRequest(name="name", params={}, instrument_session="cm12345-1"),
+        TaskRequest(name="name", kwargs={}, instrument_session="cm12345-1"),
     )
     assert res.exit_code == 0

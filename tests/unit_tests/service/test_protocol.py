@@ -28,7 +28,7 @@ from blueapi.worker.task import InvalidTaskParameter, TaskParameterError
                 }
             }""",
             Submit(
-                task=TaskRequest(name="foo", params={}, instrument_session="cm12345-1")
+                task=TaskRequest(name="foo", kwargs={}, instrument_session="cm12345-1")
             ),
         ),
         ('{"kind": "pause"}', Pause()),
@@ -48,7 +48,7 @@ def test_request_deserialization(src: str, res: Any):
             """{
                 "kind": "invalid_args",
                 "errors":[{
-                    "loc":["body","params","spec"],
+                    "loc":["body", "kwargs","spec"],
                      "msg":"error_message",
                      "type":"error_type",
                      "input":"original input"
@@ -56,7 +56,7 @@ def test_request_deserialization(src: str, res: Any):
             InvalidArgs(
                 errors=[
                     ArgumentError(
-                        loc=["body", "params", "spec"],
+                        loc=["body", "kwargs", "spec"],
                         msg="error_message",
                         type="error_type",
                         input="original input",
@@ -95,10 +95,21 @@ def test_from_parameter_error():
     assert err == InvalidArgs(
         errors=[
             ArgumentError(
-                loc=["body", "params", "foo", "bar"],
+                loc=["body", "kwargs", "foo", "bar"],
                 msg="foo.bar is missing",
                 type="missing",
                 input={"foo": {"no": "bar"}},
             )
         ]
     )
+
+
+@pytest.mark.parametrize("field", ["kwargs", "params"])
+def test_task_request_accepts_params_alias_for_kwargs(field: str):
+    request = TaskRequest.model_validate(
+        {"name": "foo", field: {"bar": 1}, "instrument_session": "cm12345-1"}
+    )
+    assert request.kwargs == {"bar": 1}
+    dumped = request.model_dump()
+    assert dumped["kwargs"] == {"bar": 1}
+    assert "params" not in dumped

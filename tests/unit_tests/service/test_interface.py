@@ -206,7 +206,7 @@ def test_submit_task(context_mock: MagicMock, args, kwargs):
     task = TaskRequest(
         name="my_second_plan",
         args=args,
-        params=kwargs,
+        kwargs=kwargs,
         instrument_session=FAKE_INSTRUMENT_SESSION,
     )
     context_mock.return_value = context
@@ -394,7 +394,7 @@ def test_get_task_by_id(
         task_id=task_id,
         task=Task(
             name="my_plan",
-            params={},
+            kwargs={},
             metadata=expected_metadata,
         ),
         is_complete=False,
@@ -425,7 +425,7 @@ def test_submit_task_inserts_metadata(context_mock: MagicMock):
         task_id=task_id,
         task=Task(
             name="my_plan",
-            params={},
+            kwargs={},
             metadata=expected_metadata,
         ),
         is_complete=False,
@@ -487,7 +487,7 @@ def _existing_task(instrument_session: str = FAKE_INSTRUMENT_SESSION) -> Trackab
         task_id="foo_bar",
         task=Task(
             name="my_plan",
-            params={},
+            kwargs={},
             metadata={"instrument_session": instrument_session},
         ),
     )

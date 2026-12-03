@@ -241,6 +241,11 @@ components:
           items: {}
           title: Args
           type: array
+        kwargs:
+          additionalProperties: true
+          description: Keyword arguments to plan, if any
+          title: Kwargs
+          type: object
         metadata:
           additionalProperties: true
           description: Any metadata to apply to all runs within this task
@@ -250,11 +255,6 @@ components:
           description: Name of plan to run
           title: Name
           type: string
-        params:
-          additionalProperties: true
-          description: Keyword arguments to plan, if any
-          title: Params
-          type: object
       required:
       - name
       title: Task
@@ -292,15 +292,15 @@ components:
           description: Instrument session associated with this task
           title: Instrument Session
           type: string
+        kwargs:
+          additionalProperties: true
+          description: Keyword arguments to plan, if any
+          title: Kwargs
+          type: object
         name:
           description: Name of plan to run
           title: Name
           type: string
-        params:
-          additionalProperties: true
-          description: Values for parameters to plan, if any
-          title: Params
-          type: object
       required:
       - name
       - instrument_session
@@ -456,7 +456,7 @@ info:
     name: Apache 2.0
     url: https://www.apache.org/licenses/LICENSE-2.0.html
   title: BlueAPI Control
-  version: 1.6.1
+  version: 1.7.0
 openapi: 3.1.0
 paths:
   /api/v1/devices:
@@ -651,10 +651,10 @@ paths:
               $ref: '#/components/schemas/TaskRequest'
               examples:
               - instrument_session: cm12345-1
-                name: count
-                params:
+                kwargs:
                   detectors:
                   - x
+                name: count
         required: true
       responses:
         '201':
@@ -1052,10 +1052,10 @@ paths:
               $ref: '#/components/schemas/TaskRequest'
               examples:
               - instrument_session: cm12345-1
-                name: count
-                params:
+                kwargs:
                   detectors:
                   - x
+                name: count
         required: true
       responses:
         '201':

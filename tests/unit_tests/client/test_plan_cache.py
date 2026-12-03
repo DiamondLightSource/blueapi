@@ -150,7 +150,7 @@ def test_plan_param_forwarding(args, kwargs):
     plan(*args, **kwargs)
     client.run_task.assert_called_once_with(
         TaskRequest(
-            name="foobar", instrument_session="cm12345-1", args=args, params=kwargs
+            name="foobar", instrument_session="cm12345-1", args=args, kwargs=kwargs
         )
     )
 
@@ -162,7 +162,7 @@ def test_plan_invalid_param_mapping():
         [
             ParameterError(
                 msg="foo is not valid",
-                loc=["body", "params", "foo"],
+                loc=["body", "kwargs", "foo"],
                 input="bar",
                 type="invalid",
             )

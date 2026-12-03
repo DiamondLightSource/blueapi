@@ -36,7 +36,7 @@ It takes the form of JSON and may look something like this:
 ```json
 {
     "name": "count",
-    "params": {
+    "kwargs": {
         "detectors": [
             "andor",
             "pilatus"

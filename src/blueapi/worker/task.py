@@ -3,7 +3,7 @@ from collections.abc import Mapping
 from inspect import Parameter, signature
 from typing import Any, Self, TypedDict
 
-from pydantic import Field, ValidationError
+from pydantic import AliasChoices, Field, ValidationError
 
 from blueapi.core import BlueskyContext
 from blueapi.utils import BlueapiBaseModel
@@ -22,9 +22,11 @@ class Task(BlueapiBaseModel):
         default_factory=list,
         exclude_if=lambda args: not args,
     )
-    params: Mapping[str, Any] = Field(
+    kwargs: Mapping[str, Any] = Field(
         description="Keyword arguments to plan, if any",
         default_factory=dict,
+        # "params" is accepted for backwards compatibility
+        validation_alias=AliasChoices("kwargs", "params"),
     )
     metadata: dict[str, Any] = Field(
         description="Any metadata to apply to all runs within this task",
@@ -83,7 +85,7 @@ class Task(BlueapiBaseModel):
         plan = ctx.plans[self.name]
 
         sig = signature(plan.plan_function)
-        bound = sig.bind_partial(*self.args, **self.params)
+        bound = sig.bind_partial(*self.args, **self.kwargs)
 
         validated = plan.model.model_validate(bound.arguments)
 
@@ -101,7 +103,7 @@ class Task(BlueapiBaseModel):
                 case Parameter.VAR_KEYWORD:
                     kwargs.update(value)
                 case Parameter.POSITIONAL_OR_KEYWORD:
-                    if name in bound.arguments and name not in self.params:
+                    if name in bound.arguments and name not in self.kwargs:
                         args.append(value)
                     else:
                         kwargs[name] = value
@@ -112,8 +114,8 @@ class Task(BlueapiBaseModel):
 
     def do_task(self, ctx: BlueskyContext) -> None:
         LOGGER.info(
-            f"Asked to run plan {self.name} with {self.params} and "
-            f"metadata {self.metadata} for all runs"
+            f"Asked to run plan {self.name} with args {self.args}, "
+            f"kwargs {self.kwargs} and metadata {self.metadata} for all runs"
         )
         plan = ctx.plans[self.name].plan_function
         prepared_args, prepared_kwargs = self.prepare_params(ctx)

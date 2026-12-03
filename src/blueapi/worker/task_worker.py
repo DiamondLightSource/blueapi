@@ -257,7 +257,7 @@ class TaskWorker:
             with plan_tag_filter_context(task.task.name, LOGGER):
                 self._submit_trackable_task(task)
 
-    @start_as_current_span(TRACER, "task.name", "task.params")
+    @start_as_current_span(TRACER, "task.name", "task.kwargs")
     def submit_task(self, task: Task) -> str:
         """
         Submit a task to be run on begin_task
@@ -278,7 +278,7 @@ class TaskWorker:
         TRACER,
         "trackable_task.task_id",
         "trackable_task.task.name",
-        "trackable_task.task.params",
+        "trackable_task.task.kwargs",
     )
     def _submit_trackable_task(self, trackable_task: TrackableTask) -> None:
         if self.state is not WorkerState.IDLE:

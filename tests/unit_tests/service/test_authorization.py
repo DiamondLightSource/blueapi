@@ -194,7 +194,7 @@ async def test_user_client_can_submit_task(result, context: AbstractContextManag
 
     with context:
         await user_client.can_submit_task(
-            TaskRequest(name="foo", params={}, instrument_session="cm12345-1")
+            TaskRequest(name="foo", kwargs={}, instrument_session="cm12345-1")
         )
     opa.require_submit_task.assert_called_once_with("cm12345-1", "foo_bar")
 

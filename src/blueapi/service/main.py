@@ -321,7 +321,7 @@ def get_device_by_name(
 
 example_task_request = TaskRequest(
     name="count",
-    params={"detectors": ["x"]},
+    kwargs={"detectors": ["x"]},
     instrument_session="cm12345-1",
 )
 
@@ -332,7 +332,7 @@ example_task_request = TaskRequest(
     TRACER,
     "request",
     "task_request.name",
-    "task_request.params",
+    "task_request.kwargs",
     "task_request.instrument_session",
 )
 def submit_task(
@@ -353,7 +353,7 @@ def submit_task(
         # fields defined in the generated schema are present
         errors = [
             {
-                "loc": ["body", "params", *err.get("loc", [])],
+                "loc": ["body", "kwargs", *err.get("loc", [])],
                 "msg": err.get("msg", None),
                 "type": err.get("type", None),
                 # Input is not listed as required but is useful to have if available
@@ -365,7 +365,7 @@ def submit_task(
     except Exception as e:
         # Catch all for anything else that can go wrong
         errors = [
-            {"loc": ["body", "params"], "msg": str(e), "type": "invalid", "input": None}
+            {"loc": ["body", "kwargs"], "msg": str(e), "type": "invalid", "input": None}
         ]
         LOGGER.info("Error submitting task: %s - %s", task_request, e)
     raise HTTPException(

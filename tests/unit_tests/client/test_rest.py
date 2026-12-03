@@ -44,7 +44,7 @@ from blueapi.worker.task import Task
 from blueapi.worker.task_worker import TrackableTask
 
 TASK_REQUEST = TaskRequest(
-    name="foo", params={"one": "two"}, instrument_session="cm12345-1"
+    name="foo", kwargs={"one": "two"}, instrument_session="cm12345-1"
 )
 
 
@@ -96,7 +96,7 @@ def test_create_task_serialization():
     request = TaskRequest(
         name="demo",
         instrument_session="cm12345-1",
-        params={"devices": [DeviceRef(name="foo", cache=Mock(), model=model)]},
+        kwargs={"devices": [DeviceRef(name="foo", cache=Mock(), model=model)]},
     )
 
     BlueapiRestClient.create_task(rest, request)
@@ -109,7 +109,7 @@ def test_create_task_serialization():
         data={
             "name": "demo",
             "instrument_session": "cm12345-1",
-            "params": {"devices": ["foo"]},
+            "kwargs": {"devices": ["foo"]},
         },
     )
 
@@ -122,7 +122,7 @@ def test_create_task_serialization_error():
     request = TaskRequest(
         name="demo",
         instrument_session="cm12345-1",
-        params={"devices": [CustomType()]},
+        kwargs={"devices": [CustomType()]},
     )
 
     with pytest.raises(PydanticSerializationError, match="not serializable"):
@@ -141,7 +141,7 @@ def test_create_task_serialization_error():
             422,
             """{
                 "detail": [{
-                    "loc": ["body", "params", "foo"],
+                    "loc": ["body", "kwargs", "foo"],
                     "type": "missing",
                     "msg": "missing value for foo",
                     "input": {}
@@ -150,7 +150,7 @@ def test_create_task_serialization_error():
             InvalidParametersError(
                 [
                     ParameterError(
-                        loc=["body", "params", "foo"],
+                        loc=["body", "kwargs", "foo"],
                         type="missing",
                         msg="missing value for foo",
                         input={},
@@ -283,7 +283,7 @@ def test_parameter_error_extra_string():
 
 def test_parameter_error_unknown_general_error():
     p1 = ParameterError(
-        loc=["body", "params"],
+        loc=["body", "kwargs"],
         msg="Something else is wrong",
         type="TypeError",
         input=None,

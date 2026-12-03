@@ -4,7 +4,7 @@ from enum import StrEnum
 from typing import Annotated, Any
 
 from bluesky.protocols import HasName
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from blueapi.config import OIDCConfig
@@ -69,8 +69,11 @@ class TaskRequest(BlueapiBaseModel):
         default_factory=list,
         exclude_if=lambda args: not args,
     )
-    params: Mapping[str, Any] = Field(
-        description="Values for parameters to plan, if any", default_factory=dict
+    kwargs: Mapping[str, Any] = Field(
+        description="Keyword arguments to plan, if any",
+        default_factory=dict,
+        # "params" is accepted for backwards compatibility
+        validation_alias=AliasChoices("kwargs", "params"),
     )
     instrument_session: str = Field(
         description="Instrument session associated with this task",

@@ -422,7 +422,7 @@ def run_plan(
 
     client = cast(BlueapiClient, obj["client"])
     task = TaskRequest(
-        name=name, args=args, params=parameters, instrument_session=instrument_session
+        name=name, args=args, kwargs=parameters, instrument_session=instrument_session
     )
 
     try:

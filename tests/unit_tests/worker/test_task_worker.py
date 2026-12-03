@@ -36,16 +36,16 @@ from blueapi.worker import (
 from blueapi.worker.event import TaskResult, TaskStatusEnum
 from blueapi.worker.task import TaskParameterError
 
-_SIMPLE_TASK = Task(name="sleep", params={"time": 0.0})
-_LONG_TASK = Task(name="sleep", params={"time": 1.0})
+_SIMPLE_TASK = Task(name="sleep", kwargs={"time": 0.0})
+_LONG_TASK = Task(name="sleep", kwargs={"time": 1.0})
 _INDEFINITE_TASK = Task(
     name="set_absolute",
-    params={"movable": "fake_device", "value": 4.0},
+    kwargs={"movable": "fake_device", "value": 4.0},
 )
-_FAILING_TASK = Task(name="failing_plan", params={})
+_FAILING_TASK = Task(name="failing_plan", kwargs={})
 _TASK_WITH_METADATA = Task(
     name="sleep",
-    params={"time": 0.0},
+    kwargs={"time": 0.0},
     metadata={
         "foo": "bar",
         "baz": 0,
@@ -492,7 +492,7 @@ def assert_running_count_plan_produces_ordered_worker_and_data_events(
     task: Task | None = None,
     timeout: float = 5.0,
 ) -> None:
-    default_task = Task(name="count", params={"detectors": ["motor"], "num": 1})
+    default_task = Task(name="count", kwargs={"detectors": ["motor"], "num": 1})
     task = task or default_task
 
     event_streams: list[EventStream[Any, int]] = [
@@ -600,7 +600,7 @@ def test_get_tasks(worker: TaskWorker, status, expected_task_ids):
         "task1": TrackableTask(
             task_id="task1",
             task=Task(
-                name="set_absolute", params={"movable": "fake_device", "value": 4.0}
+                name="set_absolute", kwargs={"movable": "fake_device", "value": 4.0}
             ),
             is_complete=False,
             is_pending=False,
@@ -608,7 +608,7 @@ def test_get_tasks(worker: TaskWorker, status, expected_task_ids):
         "task2": TrackableTask(
             task_id="task2",
             task=Task(
-                name="set_absolute", params={"movable": "fake_device", "value": 4.0}
+                name="set_absolute", kwargs={"movable": "fake_device", "value": 4.0}
             ),
             is_complete=False,
             is_pending=True,
@@ -618,7 +618,7 @@ def test_get_tasks(worker: TaskWorker, status, expected_task_ids):
         "task3": TrackableTask(
             task_id="task3",
             task=Task(
-                name="set_absolute", params={"movable": "fake_device", "value": 4.0}
+                name="set_absolute", kwargs={"movable": "fake_device", "value": 4.0}
             ),
             is_complete=True,
             is_pending=False,
@@ -661,7 +661,7 @@ def test_submit_task_span_ok(
     worker: TaskWorker,
 ) -> None:
     assert worker.get_tasks() == []
-    with asserting_span_exporter(exporter, "submit_task", "task.name", "task.params"):
+    with asserting_span_exporter(exporter, "submit_task", "task.name", "task.kwargs"):
         worker.submit_task(_SIMPLE_TASK)
 
 
@@ -964,7 +964,7 @@ def test_task_worker_passes_positional_and_keyword_args(
     task = Task(
         name="mixed_plan",
         args=[1, 2],
-        params={"third": 3},
+        kwargs={"third": 3},
     )
     args, kwargs = task.prepare_params(context)
     assert args == [1, 2]
@@ -997,7 +997,7 @@ def test_positional_only_plan(fake_device: FakeDevice) -> None:
     task = Task(
         name="positional_only_plan",
         args=[1],
-        params={"device": fake_device.name},
+        kwargs={"device": fake_device.name},
     )
 
     args, kwargs = task.prepare_params(context)
@@ -1053,7 +1053,7 @@ def test_var_keyword_plan(fake_device: FakeDevice) -> None:
     task = Task(
         name="keyword_device_plan",
         args=[1],
-        params={"first": fake_device.name, "second": fake_device.name},
+        kwargs={"first": fake_device.name, "second": fake_device.name},
     )
     args, kwargs = task.prepare_params(context)
     assert args == [1]
@@ -1073,7 +1073,7 @@ def test_positional_only_and_var_keyword_plan(
     task = Task(
         name="positional_only_plan",
         args=[1],
-        params={"first": fake_device.name, "second": fake_device.name},
+        kwargs={"first": fake_device.name, "second": fake_device.name},
     )
     args, kwargs = task.prepare_params(context)
     assert args == [1]
@@ -1087,7 +1087,7 @@ def test_arg_in_args_and_kwargs():
     context = BlueskyContext()
     context.register_plan(positionals)
 
-    task = Task(name="positionals", args=[1], params={"one": 2})
+    task = Task(name="positionals", args=[1], kwargs={"one": 2})
     with pytest.raises(TaskParameterError, match="Invalid arguments to plan") as tpe:
         task.prepare_params(context)
 
@@ -1131,7 +1131,7 @@ def test_plan_args_with_keyword_only_params_and_variadic_kwargs(
     task = Task(
         name="args_with_keyword_only_params_and_variadic_kwargs",
         args=[fake_device.name, 1, *extra_args],
-        params={**keyword_only_params, **variadic_kwargs},
+        kwargs={**keyword_only_params, **variadic_kwargs},
     )
     prepared_args, prepared_kwargs = task.prepare_params(context)
 
@@ -1163,3 +1163,15 @@ def test_string_default_is_not_treated_as_device_injection():
     # by mistake as the default plan value. The kwargs is provided by pydantic model
     # from schema.
     assert kwargs == {"arg": "primary"}
+
+
+@pytest.mark.parametrize("field", ["kwargs", "params"])
+def test_task_accepts_params_alias_for_kwargs(field: str):
+    task = Task.model_validate({"name": "sleep", field: {"time": 1.0}})
+    assert task.kwargs == {"time": 1.0}
+    assert task.model_dump()["kwargs"] == {"time": 1.0}
+    assert "params" not in task.model_dump()
+
+
+def test_task_accepts_params_keyword_for_kwargs():
+    assert Task(name="sleep", params={"time": 1.0}).kwargs == {"time": 1.0}  # type: ignore[call-arg]

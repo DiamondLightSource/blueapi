@@ -492,7 +492,7 @@ def test_registering_top_level_devices_takes_precedence(empty_context: BlueskyCo
 
     assert empty_context.devices["stage-x"].device is motor
     assert empty_context.devices["stage-x-velocity"].device is motor.velocity
-    assert empty_context.devices["stage-x-velocity"].device is not stage.x.velocity
+    assert empty_context.devices["stage-x-velocity"].device is stage.x.velocity
     assert empty_context.devices["stage-y-velocity"].device is stage.y.velocity
     # child devices of stage that clash with motor children not registered under stage
 
@@ -508,7 +508,7 @@ def test_registering_top_level_devices_takes_precedence(empty_context: BlueskyCo
     }
 
 
-def test_top_level_device_name_collision_with_device_manager(
+def test_top_level_device_name_collision_with_one_device_manager(
     empty_context: BlueskyContext, caplog: LogCaptureFixture
 ):  # potentially already tested in dodal
     stage = Stage(name="stage")
@@ -530,7 +530,7 @@ def test_name_collision_with_register_device(
     stage = Stage(name="stage")
     empty_context.register_device(
         stage
-    )  # will register children devices incl stage-x-velocity
+    )  # will register child devices incl stage-x-velocity
 
     motor = SimMotor(name="stage-x-velocity")
     caplog.set_level(logging.DEBUG)
@@ -553,10 +553,6 @@ def test_name_collision_with_register_device(
 #     {"stage-y": stage.y.children{"stage-y-velocity": stage-y-velocity}}
 
 #     #{"motor":{"motor-velocity", "motor-acceleration_time", "motor-user_setpoint"}}
-
-
-def test_register_devices_even_after_name_collision():
-    pass
 
 
 def test_child_device_usable_as_plan_argument(empty_context: BlueskyContext):

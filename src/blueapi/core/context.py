@@ -224,6 +224,8 @@ class BlueskyContext:
                         )
                     self.with_device_manager(manager, mock)
 
+        self._register_children(*self.devices.values())
+
         if not self.devices:
             LOGGER.warning(
                 "Context had no devices after loading environment - are all modules "
@@ -268,16 +270,11 @@ class BlueskyContext:
         fixtures = {"path_provider": self.path_provider} if self.path_provider else {}
         build_result = manager.build_and_connect(mock=mock, fixtures=fixtures)
 
-        registered_devices = []
         for name, device in build_result.devices.items():
             name = getattr(device, "name", name)
             self.register_device(
                 device, name, include_children=False
             )  # include_children=False so only register top-level devices not children
-            registered_devices.append(name)
-
-        #now that top level devices have been registered, register their child devices
-        self._register_children(*(self.devices[name] for name in registered_devices))
 
         if errs := build_result.build_errors:
             LOGGER.warning(

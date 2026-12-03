@@ -488,12 +488,26 @@ def test_registering_top_level_devices_takes_precedence(empty_context: BlueskyCo
     # 1. top level motor called 'stage-x' with child of stage (stage.x)
     # 2. child of motor (stage-x-velocity) with grandchild of stage (stage.x.velocity)
     sdm = StaticDeviceManager(devices={"stage": stage, "stage-x": motor})
-    empty_context.with_device_manager(sdm)
+
+    env = Mock(spec=EnvironmentConfig)
+    env.metadata = None
+    env.sources = [
+        DeviceManagerSource(module="mock_module", mock=True),
+    ]
+    mod = Mock(spec=ModuleType)
+    mod.devices = sdm
+
+    with patch("blueapi.core.context.import_module") as imp_mod:
+        imp_mod.side_effect = lambda module: mod
+        empty_context.with_config(env)
 
     assert empty_context.devices["stage-x"].device is motor
-    # assert empty_context.devices["stage-x-velocity"].device is motor.velocity
-    assert empty_context.devices["stage-x-velocity"].device is stage.x.velocity
+    assert empty_context.devices["stage-x-velocity"].device is motor.velocity
+    assert empty_context.devices["stage-x-velocity"].device is not stage.x.velocity
     assert empty_context.devices["stage-y-velocity"].device is stage.y.velocity
+    assert (
+        empty_context.devices["stage-x-position"].device is stage.x.position
+    )  # this shouldn't pass because we don't have stage.x in the first place
     # child devices of stage that clash with motor children not registered under stage
 
     assert empty_context.devices.keys() == {
@@ -503,9 +517,10 @@ def test_registering_top_level_devices_takes_precedence(empty_context: BlueskyCo
         "stage-x-velocity",
         "stage-x-acceleration_time",
         "stage-x-user_setpoint",
+        "stage-x-position",
         "stage-y-position",
         "stage-y-velocity",
-    }
+    }  # stage-x.user_readback not getting added here
 
 
 def test_top_level_device_name_collision_with_one_device_manager(

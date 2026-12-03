@@ -9,14 +9,12 @@ class DeviceCache:
 
     def __init__(self, rest: RestClientProtocol):
         self._rest = rest
-        self._cache = {
-            model.name: DeviceRef(name=model.name, cache=self, model=model)
-            for model in rest.get_devices().devices
-        }
-        for name, device in self._cache.items():
-            if name.startswith("_"):
+        self._cache = {}
+        roots = [self._add_device(model) for model in rest.get_devices().devices]
+        for root in roots:
+            if root.name.startswith("_"):
                 continue
-            setattr(self, name, device)
+            setattr(self, root.name, root)
 
     def __getitem__(self, name: str) -> "DeviceRef":
         """Get a device by name, fetching it from the server if necessary.
@@ -54,6 +52,18 @@ class DeviceCache:
 
     def __repr__(self) -> str:
         return f"DeviceCache({len(self._cache)} devices)"
+
+    def _add_device(
+        self,
+        model: DeviceModel,
+        parent: "DeviceRef | None" = None,
+    ) -> "DeviceRef":
+        ref = DeviceRef(name=model.name, cache=self, model=model, parent=parent)
+        self._cache[model.name] = ref
+        for attr, child in model.children.items():
+            ref.children[attr] = self._add_device(child, parent=ref)
+
+        return ref
 
 
 class DeviceRef(ClientObjectRef):

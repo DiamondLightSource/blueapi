@@ -58,7 +58,7 @@ def rest_with_auth(
     oidc_config: OIDCConfig, token_cache_file: Path
 ) -> BlueapiRestClient:
     return BlueapiRestClient(
-        session_manager=SessionManager(
+        token_source=SessionManager(
             server_config=oidc_config,
             cache_manager=SessionCacheManager(token_cache_file),
         )

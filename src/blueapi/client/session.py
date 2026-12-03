@@ -8,7 +8,7 @@ from abc import ABC, abstractmethod
 from functools import cached_property
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 import jwt
 import requests
@@ -85,7 +85,11 @@ class SessionCacheManager(CacheManager):
         self._token_path.parent.mkdir(parents=True, exist_ok=True)
 
 
-class SessionManager:
+class TokenSource(Protocol):
+    def get_valid_access_token(self) -> str: ...
+
+
+class SessionManager(TokenSource):
     def __init__(self, server_config: OIDCConfig, cache_manager: CacheManager) -> None:
         self._server_config = server_config
         self._cache_manager: CacheManager = cache_manager
@@ -236,7 +240,7 @@ class SessionManager:
 
 
 class JWTAuth(AuthBase):
-    def __init__(self, session_manager: SessionManager | None):
+    def __init__(self, session_manager: TokenSource | None):
         self.token: str = (
             session_manager.get_valid_access_token() if session_manager else ""
         )

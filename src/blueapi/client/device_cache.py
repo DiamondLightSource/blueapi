@@ -97,10 +97,8 @@ class DeviceRef(ClientObjectRef):
             raise AttributeError(f"No child device named {name}")
         try:
             return self.children[name]
-        except KeyError as e:
-            raise AttributeError(
-                f"{self.name} doesn't have a child named {name}"
-            ) from e
+        except KeyError:
+            return self._cache[f"{self.name}.{name}"]
 
     def __dir__(self):
         return [*super().__dir__(), *self.children]

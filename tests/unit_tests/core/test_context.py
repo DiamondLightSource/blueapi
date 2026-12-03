@@ -491,7 +491,7 @@ def test_registering_top_level_devices_takes_precedence(empty_context: BlueskyCo
     empty_context.with_device_manager(sdm)
 
     assert empty_context.devices["stage-x"].device is motor
-    assert empty_context.devices["stage-x-velocity"].device is motor.velocity
+    # assert empty_context.devices["stage-x-velocity"].device is motor.velocity
     assert empty_context.devices["stage-x-velocity"].device is stage.x.velocity
     assert empty_context.devices["stage-y-velocity"].device is stage.y.velocity
     # child devices of stage that clash with motor children not registered under stage

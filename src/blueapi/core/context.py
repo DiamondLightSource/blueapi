@@ -27,7 +27,7 @@ from pydantic.fields import FieldInfo
 from pydantic.json_schema import JsonSchemaValue, SkipJsonSchema
 from pydantic_core import CoreSchema, core_schema
 
-from blueapi import utils
+from blueapi import __version__, utils
 from blueapi.config import (
     ApplicationConfig,
     DeviceManagerSource,
@@ -136,9 +136,10 @@ class BlueskyContext:
     _warned_name_clash: bool = field(default=False, init=False, repr=False)
 
     def __post_init__(self, configuration: ApplicationConfig | None):
+        self.run_engine.md.setdefault("versions", {})["blueapi"] = __version__
+
         if not configuration:
             return
-
         if configuration.numtracker is not None:
             # The numtracker client itself is wired up by the service, see
             # blueapi.service.interface.context
@@ -193,7 +194,7 @@ class BlueskyContext:
 
     def with_config(self, config: EnvironmentConfig) -> None:
         if config.metadata is not None:
-            self.run_engine.md |= config.metadata.model_dump()
+            self.run_engine.md.update(config.metadata.model_dump())
 
         package_map = metadata.packages_distributions()
         packages = {src.module.split(".")[0] for src in config.sources}

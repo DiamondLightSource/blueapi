@@ -202,7 +202,7 @@ def _response_json(response: requests.Response) -> Any:
 
 class BlueapiRestClient:
     _config: RestConfig
-    _token_source: TokenSource | None
+    token_source: TokenSource | None
     _pool: requests.Session
 
     def __init__(
@@ -211,7 +211,7 @@ class BlueapiRestClient:
         token_source: TokenSource | None = None,
     ) -> None:
         self._config = config or RestConfig()
-        self._token_source = token_source
+        self.token_source = token_source
         self._pool = requests.Session()
 
     def get_plans(self) -> PlanResponse:
@@ -329,7 +329,7 @@ class BlueapiRestClient:
                 json=data,
                 params=params,
                 headers=headers,
-                auth=JWTAuth(self._token_source),
+                auth=JWTAuth(self.token_source),
             )
         except requests.exceptions.ConnectionError as ce:
             raise ServiceUnavailableError() from ce
@@ -361,8 +361,8 @@ class BlueapiRestClient:
     ) -> Iterable[DataEvent | WorkerEvent | ProgressEvent]:
         url = self._config.ws_address.unicode_string().rstrip("/") + "/api/v2/run_plan"
         headers = get_context_propagator()
-        if self._token_source:
-            auth = self._token_source.get_valid_access_token()
+        if self.token_source:
+            auth = self.token_source.get_valid_access_token()
             headers["Authorization"] = f"Bearer {auth}"
         try:
             with connect(

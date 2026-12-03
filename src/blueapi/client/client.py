@@ -664,11 +664,11 @@ class BlueapiClient(ClientProtocol):
                     oidc, cache_manager=SessionCacheManager(token_path)
                 )
                 auth.start_device_flow()
-                self._rest.session_manager = auth
+                self._rest.token_source = auth
             else:
                 print("Server is not configured to use authentication!")
 
     def logout(self):
-        if sm := self._rest.session_manager:
-            sm.logout()
-            self._rest.session_manager = None
+        if isinstance(self._rest.token_source, SessionManager):
+            self._rest.token_source.logout()
+            self._rest.token_source = None

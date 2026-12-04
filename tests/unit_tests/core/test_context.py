@@ -356,6 +356,7 @@ def test_child_sharing_parent_name_is_skipped_and_warned_once(
 
     assert empty_context.devices["motor"].device is motor
     assert motor.user_readback not in empty_context.devices.values()
+    assert empty_context.devices["motor"].children["user_readback"].device is motor.user_readback
     assert empty_context.find_device("motor.user_readback") is motor.user_readback
     records = caplog.get_records("call")
     assert [record.levelno for record in records] == [
@@ -534,6 +535,8 @@ def test_top_level_device_takes_precedence_one_device_manager(empty_context: Blu
         "stage-y-position",
         "stage-y-velocity",
     }  # no stage-x.user_readback because readback is named 'stage-x' (same as top level motor)
+    assert empty_context.de
+
 
 def test_top_level_device_takes_precedence_multiple_device_managers(empty_context: BlueskyContext):
     stage = Stage(name="stage")
@@ -640,7 +643,7 @@ def test_nested_tree_structure_of_devices(empty_context: BlueskyContext):
     if wrapped_device.parent is None
     }
     assert actual_tree == expected_tree
-    
+
 
 def test_child_device_usable_as_plan_argument(empty_context: BlueskyContext):
     stage = Stage(name="stage")

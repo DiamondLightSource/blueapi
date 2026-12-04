@@ -39,6 +39,7 @@ from pydantic import TypeAdapter, ValidationError
 from pydantic.json_schema import SkipJsonSchema
 from pytest import LogCaptureFixture
 
+from blueapi import __version__
 from blueapi.config import (
     ApplicationConfig,
     DeviceManagerSource,
@@ -531,6 +532,11 @@ def test_add_devices_and_plans_from_modules_with_config(
     assert EXPECTED_PLANS == empty_context.plans.keys()
 
 
+def test_blueapi_version_present_in_metadata(empty_context: BlueskyContext):
+    versions = empty_context.run_engine.md["versions"]
+    assert versions["blueapi"] == __version__
+
+
 def test_add_metadata_with_config(
     empty_context: BlueskyContext,
 ):
@@ -660,7 +666,7 @@ class ConcreteStoppable(Stoppable):
     def name(self) -> str:
         return "Concrete"
 
-    def stop(self, success: bool = True):
+    def stop(self, *, success: bool = True):
         pass
 
 

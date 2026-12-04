@@ -58,6 +58,7 @@ class EventCache:
                         self.data_events.publish(event)
             except Exception:
                 LOGGER.exception("Error publishing event %s", event)
+                drain(q)
                 raise
             finally:
                 q.task_done()
@@ -74,3 +75,10 @@ class EventCache:
             # Without a timeout this might block if the ws pipe events is open?
             if self._running.is_alive():
                 LOGGER.warning("Event cache thread did not finish within %s", timeout)
+
+
+def drain(q: queue.Queue) -> None:
+    with q.mutex:
+        q.queue.clear()
+        q.all_tasks_done.notify_all()
+        q.unfinished_tasks = 0

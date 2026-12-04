@@ -384,15 +384,16 @@ class BlueskyContext:
             parent = buffer.popleft()
             if not isinstance(parent.device, AsyncDevice):
                 continue
+            parent_registered = self.devices.get(parent.name) is parent
             for attr, device in parent.device.children():
-                if device.name:
-                    child = self._add_device(device.name, device)
-                    if child is None:
-                        child = BlueapiDevice(device.name, device)
-
-                    child.parent = parent
-                    parent.children[attr] = child
-                    buffer.append(child)
+                if not device.name:
+                    continue 
+                child = self._add_device(device.name, device) if parent_registered else None
+                if child is None:
+                    child = BlueapiDevice(device.name, device)
+                child.parent = parent
+                parent.children[attr] = child
+                buffer.append(child)
 
     def _add_device(self, name: str, device: Device) -> BlueapiDevice | None:
         """Add a device unless a different one is already registered as name."""

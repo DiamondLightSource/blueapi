@@ -387,8 +387,10 @@ class BlueskyContext:
             parent_registered = self.devices.get(parent.name) is parent
             for attr, device in parent.device.children():
                 if not device.name:
-                    continue 
-                child = self._add_device(device.name, device) if parent_registered else None
+                    continue
+                child = (
+                    self._add_device(device.name, device) if parent_registered else None
+                )
                 if child is None:
                     child = BlueapiDevice(device.name, device)
                 child.parent = parent

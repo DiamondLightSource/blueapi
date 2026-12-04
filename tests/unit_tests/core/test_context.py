@@ -356,7 +356,10 @@ def test_child_sharing_parent_name_is_skipped_and_warned_once(
 
     assert empty_context.devices["motor"].device is motor
     assert motor.user_readback not in empty_context.devices.values()
-    assert empty_context.devices["motor"].children["user_readback"].device is motor.user_readback
+    assert (
+        empty_context.devices["motor"].children["user_readback"].device
+        is motor.user_readback
+    )
     assert empty_context.find_device("motor.user_readback") is motor.user_readback
     records = caplog.get_records("call")
     assert [record.levelno for record in records] == [
@@ -495,7 +498,10 @@ def test_name_collision_with_register_device(
     ):
         empty_context.register_device(motor)
 
-def load_device_managers_helper(empty_context: BlueskyContext, **managers: StaticDeviceManager):
+
+def load_device_managers_helper(
+    empty_context: BlueskyContext, **managers: StaticDeviceManager
+):
     """Run with_config function using one device manager for one module"""
     modules = {}
     for module_name, manager in managers.items():
@@ -509,14 +515,22 @@ def load_device_managers_helper(empty_context: BlueskyContext, **managers: Stati
         imp_mod.side_effect = lambda mod: modules[mod]
         empty_context.with_config(env)
 
-def test_top_level_device_takes_precedence_one_device_manager(empty_context: BlueskyContext):
+
+def test_top_level_device_takes_precedence_one_device_manager(
+    empty_context: BlueskyContext,
+):
     stage = Stage(name="stage")
-    motor = SimMotor(name="stage-x")  # should take precedence over child device of stage which would also be "stage-x"
+    motor = SimMotor(
+        name="stage-x"
+    )  # should take precedence over child device of stage which would also be "stage-x"
     # two-layer collision test:
     # 1. top level motor called 'stage-x' with child of stage (stage.x)
     # 2. child of motor (stage-x-velocity) with grandchild of stage (stage.x.velocity)
- 
-    load_device_managers_helper(empty_context, module_a = StaticDeviceManager(devices={"stage": stage, "stage-x": motor}))
+
+    load_device_managers_helper(
+        empty_context,
+        module_a=StaticDeviceManager(devices={"stage": stage, "stage-x": motor}),
+    )
 
     assert empty_context.devices["stage-x"].device is motor
     assert empty_context.devices["stage-x"].parent is None
@@ -534,70 +548,104 @@ def test_top_level_device_takes_precedence_one_device_manager(empty_context: Blu
         "stage-x-user_setpoint",
         "stage-y-position",
         "stage-y-velocity",
-    }  # no stage-x.user_readback because readback is named 'stage-x' (same as top level motor)
-    assert empty_context.de
+    }  # no stage-x.user_readback because readback is named 'stage-x'
+    # (same as top level motor)
 
 
-def test_top_level_device_takes_precedence_multiple_device_managers(empty_context: BlueskyContext):
+def test_top_level_device_takes_precedence_multiple_device_managers(
+    empty_context: BlueskyContext,
+):
     stage = Stage(name="stage")
-    motor = SimMotor(name="stage-x") # should take precedence over child device of stage which would also be "stage-x"
+    motor = SimMotor(
+        name="stage-x"
+    )  # should take precedence over child device of stage which would also be "stage-x"
 
-    load_device_managers_helper(empty_context, module_a = StaticDeviceManager(devices={"stage": stage}), module_b = StaticDeviceManager(devices={"stage-x": motor}))
+    load_device_managers_helper(
+        empty_context,
+        module_a=StaticDeviceManager(devices={"stage": stage}),
+        module_b=StaticDeviceManager(devices={"stage-x": motor}),
+    )
     assert empty_context.devices["stage-x"].device is motor
     assert empty_context.devices["stage-x"].parent is None
     assert empty_context.devices["stage-x-velocity"].device is motor.velocity
     assert empty_context.devices["stage-x-velocity"].device is not stage.x.velocity
-    assert empty_context.devices["stage-y-velocity"].device is stage.y.velocity       
+    assert empty_context.devices["stage-y-velocity"].device is stage.y.velocity
 
-def test_top_level_device_name_collision_one_device_manager(empty_context: BlueskyContext):
+
+def test_top_level_device_name_collision_one_device_manager(
+    empty_context: BlueskyContext,
+):
     stage = Stage(name="stage")
-    motor = SimMotor(name="stage")  # name clash so should exit without registering any child devices
-    
-    with pytest.raises(ValueError, match="Device name already registered: stage"):
-        load_device_managers_helper(empty_context, module_a = StaticDeviceManager(devices={"stage": stage, "motor": motor}))
-    
-    assert empty_context.devices.keys() == {"stage"}  
-    assert empty_context.devices["stage"].children == {} # no child devices
-    
+    motor = SimMotor(
+        name="stage"
+    )  # name clash so should exit without registering any child devices
 
-def test_top_level_device_name_collision_multiple_device_managers(empty_context: BlueskyContext):
+    with pytest.raises(ValueError, match="Device name already registered: stage"):
+        load_device_managers_helper(
+            empty_context,
+            module_a=StaticDeviceManager(devices={"stage": stage, "motor": motor}),
+        )
+
+    assert empty_context.devices.keys() == {"stage"}
+    assert empty_context.devices["stage"].children == {}  # no child devices
+
+
+def test_top_level_device_name_collision_multiple_device_managers(
+    empty_context: BlueskyContext,
+):
     stage = Stage(name="stage")
-    motor = SimMotor(name="stage")  # name clash so should exit without registering any child devices
-    
+    motor = SimMotor(
+        name="stage"
+    )  # name clash so should exit without registering any child devices
+
     with pytest.raises(ValueError, match="Device name already registered: stage"):
-        load_device_managers_helper(empty_context, module_a = StaticDeviceManager(devices={"stage": stage}), module_b = StaticDeviceManager(devices={"stage-x": motor}))    
+        load_device_managers_helper(
+            empty_context,
+            module_a=StaticDeviceManager(devices={"stage": stage}),
+            module_b=StaticDeviceManager(devices={"stage-x": motor}),
+        )
 
-    assert empty_context.devices.keys() == {"stage"}  
-    assert empty_context.devices["stage"].children == {} # no child devices
-    
+    assert empty_context.devices.keys() == {"stage"}
+    assert empty_context.devices["stage"].children == {}  # no child devices
 
-def test_no_name_collision_so_register_all_children(empty_context: BlueskyContext): #positive test case
+
+def test_no_name_collision_so_register_all_children(
+    empty_context: BlueskyContext,
+):  # positive test case
     stage = Stage(name="stage")
     motor = SimMotor(name="motor")
 
-    load_device_managers_helper(empty_context, module_a = StaticDeviceManager(devices={"stage": stage}), module_b = StaticDeviceManager(devices={"motor": motor}))    
+    load_device_managers_helper(
+        empty_context,
+        module_a=StaticDeviceManager(devices={"stage": stage}),
+        module_b=StaticDeviceManager(devices={"motor": motor}),
+    )
 
     assert empty_context.devices.keys() == {
-    "stage",
-    "motor",
-    "stage-x",
-    "stage-y",
-    "motor-velocity",
-    "motor-acceleration_time",
-    "motor-user_setpoint",
-    "stage-x-position",
-    "stage-x-velocity",
-    "stage-y-position",
-    "stage-y-velocity",
+        "stage",
+        "motor",
+        "stage-x",
+        "stage-y",
+        "motor-velocity",
+        "motor-acceleration_time",
+        "motor-user_setpoint",
+        "stage-x-position",
+        "stage-x-velocity",
+        "stage-y-position",
+        "stage-y-velocity",
     }
 
     assert empty_context.devices["stage-x-velocity"].device is stage.x.velocity
     assert empty_context.devices["motor-velocity"].device is motor.velocity
 
+
 def test_nested_tree_structure_of_devices(empty_context: BlueskyContext):
     stage = Stage(name="stage")
     motor = SimMotor(name="motor")
-    load_device_managers_helper(empty_context, module_a = StaticDeviceManager(devices={"stage": stage, "motor": motor}))
+    load_device_managers_helper(
+        empty_context,
+        module_a=StaticDeviceManager(devices={"stage": stage, "motor": motor}),
+    )
 
     expected_tree = {
         "stage": BlueapiDevice(
@@ -632,15 +680,17 @@ def test_nested_tree_structure_of_devices(empty_context: BlueskyContext):
                 "acceleration_time": BlueapiDevice(
                     "motor-acceleration_time", motor.acceleration_time
                 ),
-                "user_setpoint": BlueapiDevice("motor-user_setpoint", motor.user_setpoint),
+                "user_setpoint": BlueapiDevice(
+                    "motor-user_setpoint", motor.user_setpoint
+                ),
             },
         ),
     }
 
     actual_tree = {
-    name: wrapped_device
-    for name, wrapped_device in empty_context.devices.items()
-    if wrapped_device.parent is None
+        name: wrapped_device
+        for name, wrapped_device in empty_context.devices.items()
+        if wrapped_device.parent is None
     }
     assert actual_tree == expected_tree
 
@@ -660,11 +710,13 @@ def test_child_device_usable_as_plan_argument(empty_context: BlueskyContext):
     assert model.model_validate({"mov": "stage.x.position"}).mov is position  # type: ignore
 
 
-def test_with_device_manager_only_registers_top_level_devices(empty_context: BlueskyContext):
+def test_with_device_manager_only_registers_top_level_devices(
+    empty_context: BlueskyContext,
+):
     import tests.unit_tests.core.fake_device_module as device_module
 
     empty_context.with_device_manager(device_module.devices)  # type: ignore - protocol uses Any to avoid dependency on dodal
-    #assert_fake_device_module_registered(empty_context)
+    # assert_fake_device_module_registered(empty_context)
     assert empty_context.devices.keys() == {
         "fake_motor_x",
         "fake_motor_y",
@@ -672,7 +724,10 @@ def test_with_device_manager_only_registers_top_level_devices(empty_context: Blu
         "fake_motor_bundle_b",
         "device_a",
     }
-    assert "device_a-motor" not in empty_context.devices.keys() #child device of device_a not registered
+    assert (
+        "device_a-motor" not in empty_context.devices.keys()
+    )  # child device of device_a not registered
+
 
 def test_add_failing_devices_from_module(
     caplog: LogCaptureFixture, empty_context: BlueskyContext

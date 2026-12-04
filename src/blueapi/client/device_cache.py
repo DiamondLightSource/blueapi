@@ -9,14 +9,12 @@ class DeviceCache:
 
     def __init__(self, rest: RestClientProtocol):
         self._rest = rest
-        self._cache = {
-            model.name: DeviceRef(name=model.name, cache=self, model=model)
-            for model in rest.get_devices().devices
-        }
-        for name, device in self._cache.items():
-            if name.startswith("_"):
+        self._cache = {}
+        self._roots = [self._add_device(model) for model in rest.get_devices().devices]
+        for root in self._roots:
+            if root.name.startswith("_"):
                 continue
-            setattr(self, name, device)
+            setattr(self, root.name, root)
 
     def __getitem__(self, name: str) -> "DeviceRef":
         """Get a device by name, fetching it from the server if necessary.
@@ -50,10 +48,22 @@ class DeviceCache:
         return self[name]
 
     def __iter__(self):
-        return iter(self._cache.values())
+        return iter(self._roots)
 
     def __repr__(self) -> str:
-        return f"DeviceCache({len(self._cache)} devices)"
+        return f"DeviceCache({len(self._roots)} devices)"
+
+    def _add_device(
+        self,
+        model: DeviceModel,
+        parent: "DeviceRef | None" = None,
+    ) -> "DeviceRef":
+        ref = DeviceRef(name=model.name, cache=self, model=model, parent=parent)
+        self._cache[model.name] = ref
+        for attr, child in model.children.items():
+            ref.children[attr] = self._add_device(child, parent=ref)
+
+        return ref
 
 
 class DeviceRef(ClientObjectRef):
@@ -65,17 +75,33 @@ class DeviceRef(ClientObjectRef):
 
     name: str
     model: DeviceModel
+    parent: "DeviceRef | None" = None
+    children: dict[str, "DeviceRef"]
     _cache: DeviceCache
 
-    def __init__(self, name: str, cache: DeviceCache, model: DeviceModel):
+    def __init__(
+        self,
+        name: str,
+        cache: DeviceCache,
+        model: DeviceModel,
+        parent: "DeviceRef | None" = None,
+    ):
         self.name = name
         self.model = model
         self._cache = cache
+        self.parent = parent
+        self.children = {}
 
     def __getattr__(self, name: str) -> "DeviceRef":
         if name.startswith("_"):
             raise AttributeError(f"No child device named {name}")
-        return self._cache[f"{self.name}.{name}"]
+        try:
+            return self.children[name]
+        except KeyError:
+            return self._cache[f"{self.name}.{name}"]
+
+    def __dir__(self):
+        return [*super().__dir__(), *self.children]
 
     def __repr__(self):
         return f"Device({self.name})"

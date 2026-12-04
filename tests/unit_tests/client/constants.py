@@ -34,8 +34,12 @@ FULL_PLAN = PlanModel(
 )
 DEVICES = DeviceResponse(
     devices=[
-        DeviceModel(name="foo", protocols=[]),
-        DeviceModel(name="bar", protocols=[]),
+        DeviceModel(name="foo", protocols=[], children={}),
+        DeviceModel(
+            name="stage",
+            protocols=[],
+            children={"x": DeviceModel(name="stage-x", protocols=[])},
+        ),
     ]
 )
 DEVICE = DeviceModel(name="foo", protocols=[])

@@ -159,29 +159,31 @@ def test_get_devices(context_mock: MagicMock):
 
     # Which child signals exist depends on the upstream Motor class
     devices = interface.get_devices()
-    assert [d.name for d in devices] == list(context.devices)
-    assert devices[:2] == [
-        DeviceModel(
-            name="my_device",
-            protocols=[
-                ProtocolInfo(name="Stoppable", types=[]),
-            ],
-        ),
-        DeviceModel(
-            name="my_axis",
-            protocols=[
-                ProtocolInfo(name="Checkable", types=[]),
-                ProtocolInfo(name="Flyable", types=[]),
-                ProtocolInfo(name="Movable", types=[]),
-                ProtocolInfo(name="Readable", types=[]),
-                ProtocolInfo(name="Stageable", types=[]),
-                ProtocolInfo(name="Stoppable", types=[]),
-                ProtocolInfo(name="Subscribable", types=[]),
-                ProtocolInfo(name="Configurable", types=[]),
-                ProtocolInfo(name="Device", types=[]),
-            ],
-        ),
+    assert [d.name for d in devices] == ["my_device", "my_axis"]
+    my_device, my_axis = devices
+    assert my_device == DeviceModel(
+        name="my_device",
+        protocols=[
+            ProtocolInfo(name="Stoppable", types=[]),
+        ],
+    )
+
+    assert my_axis.name == "my_axis"
+    assert my_axis.protocols == [
+        ProtocolInfo(name="Checkable", types=[]),
+        ProtocolInfo(name="Flyable", types=[]),
+        ProtocolInfo(name="Movable", types=[]),
+        ProtocolInfo(name="Readable", types=[]),
+        ProtocolInfo(name="Stageable", types=[]),
+        ProtocolInfo(name="Stoppable", types=[]),
+        ProtocolInfo(name="Subscribable", types=[]),
+        ProtocolInfo(name="Configurable", types=[]),
+        ProtocolInfo(name="Device", types=[]),
     ]
+
+    assert my_axis.children.keys() == context.devices["my_axis"].children.keys()
+    assert my_axis.children["velocity"].name == "my_axis-velocity"
+    assert "user_readback" not in my_axis.children
 
 
 @patch("blueapi.service.interface.context")

@@ -9,6 +9,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from blueapi.config import OIDCConfig
 from blueapi.core import BLUESKY_PROTOCOLS, Device, Plan
+from blueapi.core.bluesky_types import BlueapiDevice
 from blueapi.core.context import generic_bounds
 from blueapi.utils import BlueapiBaseModel
 from blueapi.worker import WorkerState
@@ -34,11 +35,31 @@ class DeviceModel(BlueapiBaseModel):
     protocols: list[ProtocolInfo] = Field(
         description="Protocols that a device conforms to, indicating its capabilities"
     )
+    children: dict[str, "DeviceModel"] = Field(
+        description="Direct children that a device has, "
+        "with attribute as a key with the value of the child deviceModel as the value",
+        default_factory=dict,
+    )
 
     @classmethod
     def from_device(cls, device: Device) -> "DeviceModel":
         name = device.name if isinstance(device, HasName) else _UNKNOWN_NAME
         return cls(name=name, protocols=list(_protocol_info(device)))
+
+    @classmethod
+    def from_entry(cls, entry: BlueapiDevice) -> "DeviceModel":
+        """build model from a registered entry and include its children"""
+        name = entry.name
+        protocols = list(_protocol_info(entry.device))
+        children = {}
+        for attr, child in entry.children.items():
+            children[attr] = cls.from_entry(child)
+
+        return cls(
+            name=name,
+            protocols=protocols,
+            children=children,
+        )
 
 
 def _protocol_info(device: Device) -> Iterable[ProtocolInfo]:

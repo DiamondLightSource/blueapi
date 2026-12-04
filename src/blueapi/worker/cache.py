@@ -21,13 +21,16 @@ class EventCache:
     _running: Thread | None
 
     def __init__(self) -> None:
+        self._cache = queue.Queue()
         self.worker_events = EventPublisher()
         self.progress_events = EventPublisher()
         self.data_events = EventPublisher()
         self._running = None
 
     def start(self) -> None:
-        self._cache = queue.Queue()
+        if self._cache.is_shutdown:
+            self._cache = queue.Queue()
+
         t = Thread(target=self._cycle, name="process-cache", daemon=True)
         self._running = t
         self._running.start()
@@ -54,14 +57,20 @@ class EventCache:
                     case DataEvent():
                         self.data_events.publish(event)
             except Exception:
-                LOGGER.exception("Exception publishing event %s", event)
+                LOGGER.exception("Error publishing event %s", event)
+                raise
             finally:
                 q.task_done()
 
+    def join(self) -> None:
+        if self._running and self._running.is_alive():
+            self._cache.join()
+
     def shutdown(self, immediate: bool = False, timeout: float = 30) -> None:
         LOGGER.debug("Shutting down, processing event cache")
-        if self._cache:
-            self._cache.shutdown(immediate)
+        self._cache.shutdown(immediate)
         if self._running:
             self._running.join(timeout)  # What is a reasonable timeout here?
             # Without a timeout this might block if the ws pipe events is open?
+            if self._running.is_alive():
+                LOGGER.warning("Event cache thread did not finish within %s", timeout)

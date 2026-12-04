@@ -426,6 +426,8 @@ class TaskWorker:
                         LOGGER.error("Task failed", extra=meta)
                         self._current.set_exception(e)
                         self._report_error(e)
+                    finally:
+                        self._event_cache.join()
 
                 with plan_tag_filter_context(next_task.task.name, LOGGER):
                     if self._current_task_otel_context is not None:

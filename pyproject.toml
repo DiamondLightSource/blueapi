@@ -48,7 +48,8 @@ server = [
     "aioca",
     "tiled[client]==0.2.18",
     "bluesky-tiled-plugins==2.0.11",                 # TiledWriter moved here from bluesky in 1.16
-    "httpx>=0.28.1",                                 # used by service/numtracker.py and service/authentication.py's TiledAuth
+    "httpx>=0.28.1",                                 # used by service/authentication.py's TiledAuth
+    "httpx2>=2.5.0",                                 # used by service/numtracker.py
 ]
 
 [dependency-groups]
@@ -64,7 +65,6 @@ dev = [
     "pyright!=1.1.407",             # https://github.com/bluesky/scanspec/issues/190
     "pytest-cov",
     "pytest-asyncio",
-    "pytest-httpx>=0.35.0",
     "responses",
     "ruff",
     "semver",
@@ -83,7 +83,6 @@ dev = [
     "deepdiff",
     "respx",
     "pytest-xdist[psutil]",
-    "httpx2>=2.5.0",
     "playwright>=1.63.0",
 ]
 # Runs tests/system_tests/test_blueapi_client.py against blueapi without the server extra.

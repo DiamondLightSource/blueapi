@@ -3,7 +3,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from textwrap import dedent
 
-import httpx
+import httpx2
 from pydantic import Field, HttpUrl
 
 from blueapi.utils import BlueapiBaseModel
@@ -54,7 +54,7 @@ class NumtrackerClient:
         # One client reused across requests so connections are pooled.
         # Only used from the RunEngine's event loop; teardown() clears the
         # cached NumtrackerClient, so a fresh one is built with the new context.
-        self._client = httpx.AsyncClient()
+        self._client = httpx2.AsyncClient()
 
     def set_headers(self, headers: Mapping[str, str]) -> None:
         """

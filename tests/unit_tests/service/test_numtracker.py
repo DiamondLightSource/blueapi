@@ -1,9 +1,8 @@
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from pydantic import HttpUrl
-from pytest_httpx import HTTPXMock
 
 from blueapi.service.numtracker import (
     DirectoryPath,
@@ -17,8 +16,6 @@ from blueapi.service.numtracker import (
 def numtracker() -> NumtrackerClient:
     return NumtrackerClient(HttpUrl("https://numtracker-example.com/graphql"))
 
-
-URL = "https://numtracker-example.com/graphql"
 
 EMPTY = {}
 
@@ -35,15 +32,9 @@ ERRORS = {
 
 
 async def test_create_scan(
-    numtracker: NumtrackerClient, httpx_mock: HTTPXMock, nt_query, nt_response
+    numtracker: NumtrackerClient, numtracker_responds, nt_response
 ):
-    httpx_mock.add_response(
-        method="POST",
-        url=URL,
-        match_json=nt_query,
-        status_code=200,
-        json=nt_response,
-    )
+    numtracker_responds(nt_response)
     scan = await numtracker.create_scan("ab123", "p46")
     assert scan == NumtrackerScanMutationResponse(
         scan=ScanPaths(
@@ -59,37 +50,31 @@ async def test_create_scan(
 
 
 async def test_create_scan_raises_400_error(
-    numtracker: NumtrackerClient, httpx_mock: HTTPXMock, nt_query
+    numtracker: NumtrackerClient, numtracker_responds
 ):
-    httpx_mock.add_response(
-        method="POST", url=URL, match_json=nt_query, status_code=400, json=EMPTY
-    )
+    numtracker_responds(EMPTY, status_code=400)
     with pytest.raises(
-        httpx.HTTPStatusError,
+        httpx2.HTTPStatusError,
         match="Client error '400 Bad Request' for url 'https://numtracker-example.com/graphql'",
     ):
         await numtracker.create_scan("ab123", "p46")
 
 
 async def test_create_scan_raises_500_error(
-    numtracker: NumtrackerClient, httpx_mock: HTTPXMock, nt_query
+    numtracker: NumtrackerClient, numtracker_responds
 ):
-    httpx_mock.add_response(
-        method="POST", url=URL, match_json=nt_query, status_code=500, json=EMPTY
-    )
+    numtracker_responds(EMPTY, status_code=500)
     with pytest.raises(
-        httpx.HTTPStatusError,
+        httpx2.HTTPStatusError,
         match="Server error '500 Internal Server Error' for url 'https://numtracker-example.com/graphql'",
     ):
         await numtracker.create_scan("ab123", "p46")
 
 
 async def test_create_scan_raises_key_error_on_incorrectly_formatted_responses(
-    numtracker: NumtrackerClient, httpx_mock: HTTPXMock, nt_query
+    numtracker: NumtrackerClient, numtracker_responds
 ):
-    httpx_mock.add_response(
-        method="POST", url=URL, match_json=nt_query, status_code=200, json=EMPTY
-    )
+    numtracker_responds(EMPTY)
     with pytest.raises(
         KeyError,
         match="data",
@@ -98,15 +83,9 @@ async def test_create_scan_raises_key_error_on_incorrectly_formatted_responses(
 
 
 async def test_create_scan_raises_runtime_error_on_graphql_error(
-    numtracker: NumtrackerClient, httpx_mock: HTTPXMock, nt_query
+    numtracker: NumtrackerClient, numtracker_responds
 ):
-    httpx_mock.add_response(
-        method="POST",
-        url=URL,
-        match_json=nt_query,
-        status_code=200,
-        json=ERRORS,
-    )
+    numtracker_responds(ERRORS)
     with pytest.raises(RuntimeError, match="Numtracker error:"):
         await numtracker.create_scan("ab123", "p46")
 
@@ -122,8 +101,7 @@ async def test_create_scan_raises_runtime_error_on_graphql_error(
 )
 async def test_numtracker_auth_error_types(
     numtracker: NumtrackerClient,
-    httpx_mock: HTTPXMock,
-    nt_query,
+    numtracker_responds,
     auth_error_code,
     expected_message,
 ):
@@ -138,12 +116,6 @@ async def test_numtracker_auth_error_types(
             }
         ],
     }
-    httpx_mock.add_response(
-        method="POST",
-        url=URL,
-        match_json=nt_query,
-        status_code=200,
-        json=error_response,
-    )
+    numtracker_responds(error_response)
     with pytest.raises(RuntimeError, match=expected_message):
         await numtracker.create_scan("ab123", "p46")

@@ -13,7 +13,6 @@ from bluesky_stomp.messaging import StompClient
 from fastapi import status
 from ophyd_async.epics.motor import Motor
 from pydantic import HttpUrl, SecretStr
-from pytest_httpx import HTTPXMock
 from stomp.connect import StompConnection11 as Connection
 from tiled.client.utils import ClientError
 
@@ -705,7 +704,7 @@ def test_configure_numtracker():
     assert nt._url.unicode_string() == "https://numtracker-example.com/graphql"
 
 
-@patch("blueapi.service.numtracker.httpx.AsyncClient.post")
+@patch("blueapi.service.numtracker.httpx2.AsyncClient.post")
 async def test_headers_are_cleared(mock_post):
     mock_response = Mock()
     mock_post.return_value = mock_response
@@ -795,17 +794,10 @@ async def test_numtracker_create_scan_called_with_arguments_from_metadata(
 
 
 async def test_update_scan_num_side_effect_sets_data_session_directory_in_re_md(
-    httpx_mock,
-    nt_query,
+    numtracker_responds,
     nt_response,
 ):
-    httpx_mock.add_response(
-        method="POST",
-        url="https://numtracker-example.com/graphql",
-        match_json=nt_query,
-        status_code=200,
-        json=nt_response,
-    )
+    numtracker_responds(nt_response)
     conf = ApplicationConfig(
         env=EnvironmentConfig(metadata=MetadataConfig(instrument="p46")),
         numtracker=NumtrackerConfig(
@@ -827,12 +819,10 @@ async def test_update_scan_num_side_effect_sets_data_session_directory_in_re_md(
 
 
 async def test_update_scan_num_side_effect_sets_scan_file_in_re_md(
-    httpx_mock: HTTPXMock, nt_query, nt_response
+    numtracker_responds, nt_response
 ):
     nt_url = "https://numtracker-example.com/graphql"
-    httpx_mock.add_response(
-        method="POST", url=nt_url, match_json=nt_query, json=nt_response
-    )
+    numtracker_responds(nt_response)
     conf = ApplicationConfig(
         env=EnvironmentConfig(metadata=MetadataConfig(instrument="p46")),
         numtracker=NumtrackerConfig(url=HttpUrl(nt_url)),

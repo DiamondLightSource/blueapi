@@ -716,7 +716,6 @@ def test_with_device_manager_only_registers_top_level_devices(
     import tests.unit_tests.core.fake_device_module as device_module
 
     empty_context.with_device_manager(device_module.devices)  # type: ignore - protocol uses Any to avoid dependency on dodal
-    # assert_fake_device_module_registered(empty_context)
     assert empty_context.devices.keys() == {
         "fake_motor_x",
         "fake_motor_y",

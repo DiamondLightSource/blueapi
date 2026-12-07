@@ -13,7 +13,13 @@ from fastapi import status
 from tiled.client import from_uri
 from tiled.client.utils import ClientError
 
-from blueapi.config import ApplicationConfig, OIDCConfig, ServiceAccount, StompConfig
+from blueapi.config import (
+    ApplicationConfig,
+    OIDCConfig,
+    ServiceAccount,
+    StompConfig,
+    TiledConfig,
+)
 from blueapi.core.bluesky_types import DataEvent
 from blueapi.core.context import BlueskyContext
 from blueapi.core.event import EventStream
@@ -26,6 +32,7 @@ from blueapi.service.model import (
     PythonEnvironmentResponse,
     SourceInfo,
     TaskRequest,
+    TaskResponse,
     WorkerTask,
 )
 from blueapi.service.numtracker import NumtrackerClient
@@ -39,6 +46,13 @@ context and worker"""
 
 LOGGER = logging.getLogger(__name__)
 _CONFIG: ApplicationConfig = ApplicationConfig()
+
+
+class TiledContainerError(Exception):
+    """The Tiled container for a task could not be created.
+
+    Raised in place of tiled's own ClientError, which can't be unpickled and so
+    would never make it back from the worker subprocess."""
 
 
 def config() -> ApplicationConfig:
@@ -138,8 +152,21 @@ def service_account_tiled_client():
     )
 
 
+def _tiled_client(
+    tiled_config: TiledConfig, pass_through_headers: Mapping[str, str] | None
+):
+    # Tiled queries the root node, so must create an authorized client
+    if isinstance(tiled_config.authentication, ServiceAccount):
+        return service_account_tiled_client()
+    return from_uri(
+        str(tiled_config.url),
+        api_key=tiled_config.authentication,
+        headers=pass_through_headers,
+    )
+
+
 def _tiled_session_container(tiled_client, instrument: str, instrument_session: str):
-    """The beamline/proposal/visit container runs are written under.
+    """The beamline/proposal/visit container task containers are created under.
 
     It almost always exists already, so it is looked up in one request; only the
     first task for a visit walks the levels and creates what is missing.
@@ -168,6 +195,17 @@ def _tiled_session_container(tiled_client, instrument: str, instrument_session: 
                 raise
             tiled_client = tiled_client[key]  # created already, e.g. by another task
     return tiled_client
+
+
+def _create_tiled_task_container(
+    tiled_client, instrument: str, instrument_session: str, task_id: str
+) -> str:
+    """Create the container for a task's runs, returning its path from the client"""
+    session_blob = access_blob(instrument_session, instrument)
+    _tiled_session_container(
+        tiled_client, instrument, instrument_session
+    ).create_container(key=task_id, access_tags=[json.dumps(session_blob)])
+    return f"{instrument}/{session_blob['proposal']}/{instrument_session}/{task_id}"
 
 
 def teardown() -> None:
@@ -222,16 +260,20 @@ def get_device(name: str) -> DeviceModel:
 
 
 def submit_task(
-    task_request: TaskRequest, metadata: dict[str, Any] | None = None
-) -> str:
-    """Submit a task to be run on begin_task"""
+    task_request: TaskRequest,
+    metadata: dict[str, Any] | None = None,
+    pass_through_headers: Mapping[str, str] | None = None,
+) -> TaskResponse:
+    """Submit a task to be run on begin_task, creating the Tiled container its runs
+    will be written to if Tiled is enabled"""
     # Can't default arg to mutable data structure:
     if metadata is None:
         metadata = {}
 
     metadata["instrument_session"] = task_request.instrument_session
-    if context().tiled_conf is not None:
-        md = config().env.metadata
+    tiled_config = context().tiled_conf  # None unless tiled is enabled in config
+    md = config().env.metadata
+    if tiled_config is not None:
         # We raise an InvalidConfigError on setting tiled_conf if this isn't set
         assert md
         metadata["tiled_access_tags"] = [
@@ -243,7 +285,29 @@ def submit_task(
         params=task_request.params,
         metadata=metadata,
     )
-    return worker().submit_task(task)
+    # Validates the task, so invalid requests don't leave containers behind
+    # See https://github.com/DiamondLightSource/blueapi/issues/1530
+    task_id = worker().submit_task(task)
+    tiled_path = None
+    if tiled_config is not None:
+        assert md
+        try:
+            tiled_path = _create_tiled_task_container(
+                _tiled_client(tiled_config, pass_through_headers),
+                md.instrument,
+                task_request.instrument_session,
+                task_id,
+            )
+        except Exception as e:
+            worker().clear_task(task_id)
+            LOGGER.exception("Failed to create Tiled container for task %s", task_id)
+            raise TiledContainerError(
+                f"Failed to create Tiled container for task: {e}"
+            ) from None
+        trackable_task = worker().get_task_by_id(task_id)
+        assert trackable_task
+        trackable_task.tiled_path = tiled_path
+    return TaskResponse(task_id=task_id, tiled_path=tiled_path)
 
 
 def clear_task(task_id: str) -> str:
@@ -266,21 +330,10 @@ def begin_task(
 
     subscribers = []
     if tiled_config := active_context.tiled_conf:
-        # Tiled queries the root node, so must create an authorized client
-        if isinstance(tiled_config.authentication, ServiceAccount):
-            tiled_client = service_account_tiled_client()
-        else:
-            tiled_client = from_uri(
-                str(tiled_config.url),
-                api_key=tiled_config.authentication,
-                headers=pass_through_headers,
-            )
+        tiled_client = _tiled_client(tiled_config, pass_through_headers)
         if (task_ := get_task_by_id(task_id=task.task_id)) is not None:
-            tiled_client = _tiled_session_container(
-                tiled_client,
-                active_context.run_engine.md["instrument"],
-                task_.task.metadata["instrument_session"],
-            )
+            assert task_.tiled_path, "Task has no Tiled container"
+            tiled_client = tiled_client[task_.tiled_path]
         tiled_writer_token = active_context.run_engine.subscribe(
             TiledWriter(tiled_client, batch_size=1)
         )

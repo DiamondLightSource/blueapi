@@ -1,4 +1,5 @@
 import json
+import pickle
 import uuid
 from dataclasses import dataclass
 from inspect import isawaitable
@@ -39,6 +40,7 @@ from blueapi.service.model import (
     PythonEnvironmentResponse,
     SourceInfo,
     TaskRequest,
+    TaskResponse,
     WorkerTask,
 )
 from blueapi.service.numtracker import NumtrackerClient
@@ -213,8 +215,8 @@ def test_submit_task(context_mock: MagicMock, args, kwargs):
     mock_uuid_value = "8dfbb9c2-7a15-47b6-bea8-b6b77c31d3d9"
     with patch.object(uuid, "uuid4") as uuid_mock:
         uuid_mock.return_value = uuid.UUID(mock_uuid_value)
-        task_uuid = interface.submit_task(task)
-    assert task_uuid == mock_uuid_value
+        response = interface.submit_task(task)
+    assert response == TaskResponse(task_id=mock_uuid_value)
 
 
 @patch("blueapi.service.interface.context")
@@ -356,10 +358,14 @@ def test_cancel_active_task(cancel_active_task_mock: MagicMock):
 
 
 @pytest.mark.parametrize("tiled_enabled", [True, False])
+@patch("blueapi.service.interface.from_uri")
 @patch("blueapi.service.interface.context")
 @patch("blueapi.service.interface.config")
 def test_get_task_by_id(
-    config_mock: MagicMock, context_mock: MagicMock, tiled_enabled: bool
+    config_mock: MagicMock,
+    context_mock: MagicMock,
+    from_uri_mock: MagicMock,
+    tiled_enabled: bool,
 ):
     context = BlueskyContext()
     context.register_plan(my_plan)
@@ -375,7 +381,9 @@ def test_get_task_by_id(
             name="my_plan",
             instrument_session=FAKE_INSTRUMENT_SESSION,
         ),
-    )
+    ).task_id
+
+    assert from_uri_mock.called == tiled_enabled
 
     expected_metadata: dict[str, Any] = {
         "instrument_session": FAKE_INSTRUMENT_SESSION,
@@ -400,6 +408,7 @@ def test_get_task_by_id(
         is_complete=False,
         is_pending=True,
         errors=[],
+        tiled_path=f"ixx/cm12345/cm12345-1/{task_id}" if tiled_enabled else None,
     )
 
 
@@ -417,7 +426,7 @@ def test_submit_task_inserts_metadata(context_mock: MagicMock):
             instrument_session=FAKE_INSTRUMENT_SESSION,
         ),
         metadata,
-    )
+    ).task_id
 
     expected_metadata = {**metadata, "blueapi_task_id": task_id}
 
@@ -482,14 +491,35 @@ def test_remove_tiled_subscriber(worker, context, from_uri, writer):
     worker().worker_events.unsubscribe.assert_called_once_with(42)
 
 
-def _existing_task(instrument_session: str = FAKE_INSTRUMENT_SESSION) -> TrackableTask:
-    return TrackableTask(
-        task_id="foo_bar",
-        task=Task(
-            name="my_plan",
-            params={},
-            metadata={"instrument_session": instrument_session},
-        ),
+TASK_PATH = "p46/cm12345/cm12345-1/foo_bar"
+SESSION_TAGS = [json.dumps({"proposal": "cm12345", "visit": 1, "beamline": "p46"})]
+
+
+@pytest.fixture
+def tiled_worker():
+    """Worker holding a single pending task, in a context with tiled enabled"""
+    interface.set_config(
+        ApplicationConfig(
+            env=EnvironmentConfig(metadata=MetadataConfig(instrument="p46"))
+        )
+    )
+    with (
+        patch("blueapi.service.interface.context") as context,
+        patch("blueapi.service.interface.worker") as worker,
+    ):
+        context().tiled_conf = TiledConfig()
+        worker().submit_task.return_value = "foo_bar"
+        worker().get_task_by_id.return_value = TrackableTask(
+            task_id="foo_bar", task=Task(name="my_plan")
+        )
+        yield worker()
+    interface.set_config(ApplicationConfig())
+
+
+def _submit(instrument_session: str = FAKE_INSTRUMENT_SESSION) -> TaskResponse:
+    return interface.submit_task(
+        TaskRequest(name="my_plan", instrument_session=instrument_session),
+        pass_through_headers={"authorization": "Bearer foo"},
     )
 
 
@@ -500,21 +530,15 @@ def _missing_session_path(key: str):
     return MagicMock()
 
 
-@patch("blueapi.service.interface.TiledWriter")
 @patch("blueapi.service.interface.from_uri")
-@patch("blueapi.service.interface.context")
-@patch("blueapi.service.interface.worker")
-def test_begin_task_creates_tiled_containers(worker, context, from_uri, writer):
-    context().tiled_conf = TiledConfig()
-    context().run_engine.md = {"instrument": "p46"}
-    worker().get_task_by_id.return_value = _existing_task()
+def test_submit_task_creates_tiled_containers(from_uri, tiled_worker):
     root_client = from_uri()
     root_client.__getitem__.side_effect = _missing_session_path
     proposal_client = root_client.create_container.return_value
     session_client = proposal_client.create_container.return_value
-    final_client = session_client.create_container.return_value
+    task_parent = session_client.create_container.return_value
 
-    interface.begin_task(WorkerTask(task_id="foo_bar"))
+    _submit()
 
     root_client.create_container.assert_called_once_with(
         key="p46", access_tags=[json.dumps({"beamline": "p46"})]
@@ -524,61 +548,60 @@ def test_begin_task_creates_tiled_containers(worker, context, from_uri, writer):
         access_tags=[json.dumps({"beamline": "p46", "proposal": "cm12345"})],
     )
     session_client.create_container.assert_called_once_with(
-        key="cm12345-1",
-        access_tags=[
-            json.dumps({"proposal": "cm12345", "visit": 1, "beamline": "p46"})
-        ],
+        key="cm12345-1", access_tags=SESSION_TAGS
     )
-    writer.assert_called_once_with(final_client, batch_size=1)
+    task_parent.create_container.assert_called_once_with(
+        key="foo_bar", access_tags=SESSION_TAGS
+    )
 
 
 @patch("blueapi.service.interface.TiledWriter")
 @patch("blueapi.service.interface.from_uri")
-@patch("blueapi.service.interface.context")
-@patch("blueapi.service.interface.worker")
-def test_begin_task_finds_existing_session_in_one_lookup(
-    worker, context, from_uri, writer
-):
-    context().tiled_conf = TiledConfig()
-    context().run_engine.md = {"instrument": "p46"}
-    worker().get_task_by_id.return_value = _existing_task()
+def test_task_runs_written_to_container_from_submission(from_uri, writer, tiled_worker):
     root_client = from_uri()
 
-    interface.begin_task(WorkerTask(task_id="foo_bar"))
+    assert _submit() == TaskResponse(task_id="foo_bar", tiled_path=TASK_PATH)
 
+    assert from_uri.call_args.kwargs["headers"] == {"authorization": "Bearer foo"}
     root_client.__getitem__.assert_called_once_with("p46/cm12345/cm12345-1")
     root_client.create_container.assert_not_called()
+    session_client = root_client.__getitem__.return_value
+    session_client.create_container.assert_called_once_with(
+        key="foo_bar", access_tags=SESSION_TAGS
+    )
+    assert tiled_worker.get_task_by_id("foo_bar").tiled_path == TASK_PATH
+
+    root_client.__getitem__.reset_mock()
+    interface.begin_task(WorkerTask(task_id="foo_bar"))
+
+    root_client.__getitem__.assert_called_once_with(TASK_PATH)
     writer.assert_called_once_with(root_client.__getitem__.return_value, batch_size=1)
 
 
 @patch("blueapi.service.interface.from_uri")
-@patch("blueapi.service.interface.context")
-@patch("blueapi.service.interface.worker")
-def test_begin_task_raises_for_invalid_instrument_session(worker, context, from_uri):
-    context().tiled_conf = TiledConfig()
-    context().run_engine.md = {"instrument": "p46"}
-    worker().get_task_by_id.return_value = _existing_task(
-        instrument_session="not-valid"
-    )
-
+def test_submit_task_raises_for_invalid_instrument_session(from_uri, tiled_worker):
     with pytest.raises(ValueError, match="Unable to extract proposal and visit"):
-        interface.begin_task(WorkerTask(task_id="foo_bar"))
+        _submit(instrument_session="not-valid")
+    tiled_worker.submit_task.assert_not_called()
+    from_uri.assert_not_called()
+
+
+@patch("blueapi.service.interface.from_uri")
+def test_invalid_task_does_not_create_tiled_container(from_uri, tiled_worker):
+    tiled_worker.submit_task.side_effect = KeyError("my_plan")
+    with pytest.raises(KeyError):
+        _submit()
+    from_uri.assert_not_called()
 
 
 @pytest.mark.parametrize(
     "status_code,expect_raises",
     [(status.HTTP_409_CONFLICT, False), (status.HTTP_500_INTERNAL_SERVER_ERROR, True)],
 )
-@patch("blueapi.service.interface.TiledWriter")
 @patch("blueapi.service.interface.from_uri")
-@patch("blueapi.service.interface.context")
-@patch("blueapi.service.interface.worker")
-def test_begin_task_handles_tiled_container_create_errors(
-    worker, context, from_uri, writer, status_code, expect_raises
+def test_submit_task_handles_tiled_container_create_errors(
+    from_uri, tiled_worker, status_code, expect_raises
 ):
-    context().tiled_conf = TiledConfig()
-    context().run_engine.md = {"instrument": "p46"}
-    worker().get_task_by_id.return_value = _existing_task()
     tiled_client = from_uri()
     tiled_client.__getitem__.side_effect = _missing_session_path
     tiled_client.create_container.side_effect = ClientError(
@@ -586,10 +609,14 @@ def test_begin_task_handles_tiled_container_create_errors(
     )
 
     if expect_raises:
-        with pytest.raises(ClientError):
-            interface.begin_task(WorkerTask(task_id="foo_bar"))
+        with pytest.raises(interface.TiledContainerError) as exc:
+            _submit()
+        # Has to survive the trip back from the subprocess
+        assert str(pickle.loads(pickle.dumps(exc.value))) == str(exc.value)
+        tiled_worker.clear_task.assert_called_once_with("foo_bar")
     else:
-        interface.begin_task(WorkerTask(task_id="foo_bar"))
+        assert _submit().tiled_path == TASK_PATH
+        tiled_worker.clear_task.assert_not_called()
 
 
 @patch("blueapi.service.interface.TiledWriter")

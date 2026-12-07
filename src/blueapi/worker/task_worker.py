@@ -19,6 +19,7 @@ from observability_utils.tracing import (
 from opentelemetry.context import Context, get_current
 from opentelemetry.trace import SpanKind
 from pydantic import Field
+from pydantic.json_schema import SkipJsonSchema
 
 from blueapi.core import (
     OTLP_EXPORT_ENABLED,
@@ -67,6 +68,11 @@ class TrackableTask(BlueapiBaseModel):
     is_pending: bool = True
     errors: list[str] = Field(default_factory=list)
     outcome: TaskResult | TaskError | None = None
+    tiled_path: str | SkipJsonSchema[None] = Field(
+        description="Path of the Tiled container that this task's runs are written to",
+        default=None,
+        exclude_if=lambda path: path is None,
+    )
 
     def set_result(self, result: Any):
         self.outcome = TaskResult.from_result(result)

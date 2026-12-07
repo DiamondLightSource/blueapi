@@ -345,9 +345,18 @@ def submit_task(
 ) -> TaskResponse:
     """Submit a task to the worker."""
     try:
-        task_id: str = runner.run(interface.submit_task, task_request, {"user": fedid})
-        response.headers["Location"] = f"{request.url}/{task_id}"
-        return TaskResponse(task_id=task_id)
+        task = runner.run(
+            interface.submit_task,
+            task_request,
+            {"user": fedid},
+            pass_through_headers=get_passthrough_headers(request),
+        )
+        response.headers["Location"] = f"{request.url}/{task.task_id}"
+        return task
+    except interface.TiledContainerError as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)
+        ) from e
     except TaskParameterError as e:
         # Add body/params context to location and ensure that all required
         # fields defined in the generated schema are present
@@ -671,9 +680,12 @@ async def run_plan(
             return
 
     try:
-        task_id: str = runner.run(
-            interface.submit_task, task_request.task, {"user": user}
-        )
+        task_id = runner.run(
+            interface.submit_task,
+            task_request.task,
+            {"user": user},
+            pass_through_headers=get_passthrough_headers(ws),
+        ).task_id
         LOGGER.info("Task ID: %s", task_id)
     except TaskParameterError as tpe:
         LOGGER.info("Plan args not valid: %s - %s", task_request, tpe)

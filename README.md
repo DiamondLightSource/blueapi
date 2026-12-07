@@ -39,6 +39,13 @@ def my_plan(foo: str, bar: int) -> MsgGenerator:
 Blueapi's job is to detect this plan and automatically add it to the lab's API
 so it can be invoked easily with a few REST calls. 
 
+## Known limitations
+
+- When Tiled is enabled, a container is created for each task as soon as it is
+  submitted, so that clients can subscribe to it before the task starts. If the
+  task is never run, the empty container is left behind. Whether blueapi should
+  delete these is still to be decided.
+
 <!-- README only content. Anything below this line won't be included in index.md -->
 
 See https://diamondlightsource.github.io/blueapi for more detailed documentation.

@@ -353,6 +353,8 @@ def test_task_metadata_propagated(
 ):
     response = rest_client.create_task(small_task)
     trackable_task = rest_client.get_task(response.task_id)
+    assert response.tiled_path == f"adsim/cm12345/cm12345-1/{response.task_id}"
+    assert trackable_task.tiled_path == response.tiled_path
     assert trackable_task.task.metadata == {
         "user": User.alice,
         "instrument_session": VALID_INSTRUMENT_SESSION[User.alice],
@@ -633,7 +635,7 @@ def test_plan_runs(
     tiled_url = (
         "http://localhost:8407/api/v1/metadata/"
         f"{start_doc['instrument']}/{proposal}/{start_doc['instrument_session']}/"
-        f"{start_doc['uid']}"
+        f"{final_event.task_id}/{start_doc['uid']}"
     )
     response = requests.get(
         tiled_url, headers={"authorization": "Bearer " + get_access_token(user)}

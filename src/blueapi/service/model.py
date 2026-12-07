@@ -139,6 +139,12 @@ class TaskResponse(BlueapiBaseModel):
     """
 
     task_id: str = Field(description="Unique identifier for the task")
+    tiled_path: str | SkipJsonSchema[None] = Field(
+        description="Path of the Tiled container that this task's runs will be "
+        "written to, only present when creating a task with Tiled enabled",
+        default=None,
+        exclude_if=lambda path: path is None,
+    )
 
 
 class WorkerTask(BlueapiBaseModel):

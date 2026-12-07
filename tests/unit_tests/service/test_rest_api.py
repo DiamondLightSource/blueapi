@@ -41,6 +41,7 @@ from blueapi.service.model import (
     SourceInfo,
     StateChangeRequest,
     TaskRequest,
+    TaskResponse,
     WorkerTask,
 )
 from blueapi.service.runner import WorkerDispatcher
@@ -187,7 +188,7 @@ def test_rest_config_with_cors(
         instrument_session=FAKE_INSTRUMENT_SESSION,
     )
     task_id = "f8424be3-203c-494e-b22f-219933b4fa67"
-    mock_runner.run.side_effect = [task_id]
+    mock_runner.run.side_effect = [TaskResponse(task_id=task_id)]
 
     # Allowed method
     response_post = client_with_cors.post(
@@ -311,12 +312,43 @@ def test_create_task(mock_runner: Mock, client: TestClient, v1_api_base: str) ->
     )
     task_id = str(uuid.uuid4())
 
-    mock_runner.run.side_effect = [task_id]
+    mock_runner.run.side_effect = [TaskResponse(task_id=task_id)]
 
     response = client.post(v1_api_base + "/tasks", json=task.model_dump())
 
-    mock_runner.run.assert_called_with(submit_task, task, {"user": None})
+    mock_runner.run.assert_called_with(
+        submit_task, task, {"user": None}, pass_through_headers={}
+    )
     assert response.json() == {"task_id": task_id}
+
+
+def test_create_task_returns_tiled_path(
+    mock_runner: Mock, client: TestClient, v1_api_base: str
+) -> None:
+    expected = {"task_id": "foo", "tiled_path": "p46/cm12345/cm12345-1/foo"}
+    mock_runner.run.return_value = TaskResponse(**expected)
+
+    response = client.post(
+        v1_api_base + "/tasks",
+        json={"name": "count", "instrument_session": FAKE_INSTRUMENT_SESSION},
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED
+    assert response.json() == expected
+
+
+def test_create_task_tiled_failure_is_bad_gateway(
+    mock_runner: Mock, client: TestClient, v1_api_base: str
+) -> None:
+    mock_runner.run.side_effect = interface.TiledContainerError("tiled is down")
+
+    response = client.post(
+        v1_api_base + "/tasks",
+        json={"name": "count", "instrument_session": FAKE_INSTRUMENT_SESSION},
+    )
+
+    assert response.status_code == status.HTTP_502_BAD_GATEWAY
+    assert response.json() == {"detail": "tiled is down"}
 
 
 def test_submit_task_requires_permission(
@@ -348,12 +380,18 @@ def test_create_task_inserts_auth_metadata(
     client_with_auth.follow_redirects = False
     task_id = str(uuid.uuid4())
 
-    # mock_runner.run.side_effect = [task_id]
-    mock_runner.run.return_value = task_id
+    mock_runner.run.return_value = TaskResponse(task_id=task_id)
 
     client_with_auth.post(v1_api_base + "/tasks", json=task.model_dump())
 
-    mock_runner.run.assert_called_with(submit_task, task, {"user": "jd1"})
+    mock_runner.run.assert_called_with(
+        submit_task,
+        task,
+        {"user": "jd1"},
+        pass_through_headers={
+            "authorization": client_with_auth.headers["Authorization"]
+        },
+    )
 
 
 def test_create_task_parameter_error(
@@ -1095,7 +1133,7 @@ def test_logout_when_oidc_config_invalid(
 async def test_websocket_run_plan(mock_runner: Mock, client: TestClient):
     mock_runner.run.side_effect = lambda req, *a, **kw: {
         interface.get_active_task: None,
-        interface.submit_task: "task_id",
+        interface.submit_task: TaskResponse(task_id="task_id"),
         interface.begin_task: None,
     }.get(req)
     mock_runner.event_pipe.return_value = contextlib.nullcontext(
@@ -1208,7 +1246,7 @@ def test_websocket_run_plan_submit_error(
 
 def test_websocket_run_plan_server_busy(mock_runner: Mock, client: TestClient):
     mock_runner.run.side_effect = [
-        "task_id",  # submit_task
+        TaskResponse(task_id="task_id"),  # submit_task
         Mock(name="active_task", is_complete=False),
     ]
     with client.websocket_connect("/api/v2/run_plan") as ws:
@@ -1224,7 +1262,7 @@ def test_websocket_run_plan_server_busy(mock_runner: Mock, client: TestClient):
 def test_websocket_run_plan_unrelated_events(mock_runner: Mock, client: TestClient):
     mock_runner.run.side_effect = lambda req, *a, **kw: {
         interface.get_active_task: None,
-        interface.submit_task: "task_id",
+        interface.submit_task: TaskResponse(task_id="task_id"),
         interface.begin_task: None,
     }.get(req)
     mock_runner.event_pipe.return_value = contextlib.nullcontext(
@@ -1279,7 +1317,7 @@ def test_websocket_run_plan_unrelated_events(mock_runner: Mock, client: TestClie
 def test_websocket_run_plan_client_disconnect_cancels(
     mock_runner: Mock, client: TestClient
 ):
-    mock_runner.run.side_effect = ["task_id", None, None, None]
+    mock_runner.run.side_effect = [TaskResponse(task_id="task_id"), None, None, None]
     mock_runner.event_pipe.return_value = contextlib.nullcontext(
         _aiter(
             WorkerEvent(

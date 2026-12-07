@@ -314,6 +314,11 @@ components:
           description: Unique identifier for the task
           title: Task Id
           type: string
+        tiled_path:
+          description: Path of the Tiled container that this task's runs will be written
+            to, only present when creating a task with Tiled enabled
+          title: Tiled Path
+          type: string
       required:
       - task_id
       title: TaskResponse
@@ -393,6 +398,11 @@ components:
         task_id:
           title: Task Id
           type: string
+        tiled_path:
+          description: Path of the Tiled container that this task's runs are written
+            to
+          title: Tiled Path
+          type: string
       required:
       - task_id
       - task
@@ -456,7 +466,7 @@ info:
     name: Apache 2.0
     url: https://www.apache.org/licenses/LICENSE-2.0.html
   title: BlueAPI Control
-  version: 1.6.1
+  version: 1.7.0
 openapi: 3.1.0
 paths:
   /api/v1/devices:

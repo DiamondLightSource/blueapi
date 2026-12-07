@@ -15,6 +15,8 @@ stomp:
   url: tcp://localhost:61613/
 numtracker:
   url: http://localhost:8406/graphql
+nexus:
+  enabled: true
 tiled:
   enabled: true
   url: http://localhost:8407/api/v1

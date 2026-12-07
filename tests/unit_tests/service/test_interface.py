@@ -21,6 +21,7 @@ from blueapi.config import (
     ApplicationConfig,
     EnvironmentConfig,
     MetadataConfig,
+    NexusConfig,
     NumtrackerConfig,
     OIDCConfig,
     ScratchConfig,
@@ -891,3 +892,26 @@ def test_unpipe_events(mock_worker: Mock):
     worker.worker_events.unsubscribe.assert_called_once_with(1)
     worker.progress_events.unsubscribe.assert_called_once_with(2)
     worker.data_events.unsubscribe.assert_called_once_with(3)
+
+
+def test_nexus_requires_numtracker():
+    interface.set_config(ApplicationConfig(nexus=NexusConfig(enabled=True)))
+    with pytest.raises(InvalidConfigError):
+        interface.context()
+    interface.set_config(ApplicationConfig())
+
+
+def test_nexus_writer_writes_to_numtracker_scan_file(tmp_path):
+    from bluesky import RunEngine
+    from bluesky.plans import count
+    from nexusformat.nexus import nxload
+
+    from blueapi.service.nexus import NexusWriter
+
+    re = RunEngine(call_returns_result=True)
+    re.subscribe(NexusWriter())
+    re(count([], md={"data_session_directory": str(tmp_path), "scan_file": "p46-42"}))
+
+    assert nxload(tmp_path / "p46-42.nxs")["entry/run_info/run_start/plan_name"] == (
+        "count"
+    )

@@ -123,6 +123,14 @@ class TiledConfig(BlueapiBaseModel):
     )
 
 
+class NexusConfig(BlueapiBaseModel):
+    enabled: bool = Field(
+        description="True if blueapi should write a NeXus file per run, next to the"
+        " detector data in the numtracker data session directory",
+        default=False,
+    )
+
+
 class WorkerEventConfig(BlueapiBaseModel):
     """
     Config for event broadcasting via the message bus
@@ -390,6 +398,7 @@ class ApplicationConfig(BlueapiBaseModel):
 
     stomp: StompConfig = Field(default_factory=StompConfig)
     tiled: TiledConfig = Field(default_factory=TiledConfig)
+    nexus: NexusConfig = Field(default_factory=NexusConfig)
     env: EnvironmentConfig = Field(default_factory=EnvironmentConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     api: RestConfig = Field(default_factory=RestConfig)
@@ -404,6 +413,7 @@ class ApplicationConfig(BlueapiBaseModel):
             return (
                 (self.stomp == other.stomp)
                 & (self.tiled == other.tiled)
+                & (self.nexus == other.nexus)
                 & (self.env == other.env)
                 & (self.logging == other.logging)
                 & (self.api == other.api)

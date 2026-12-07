@@ -29,6 +29,7 @@ from blueapi.service.model import (
     WorkerTask,
 )
 from blueapi.service.numtracker import NumtrackerClient
+from blueapi.utils.invalid_config_error import InvalidConfigError
 from blueapi.utils.serialization import access_blob
 from blueapi.worker.event import ProgressEvent, TaskStatusEnum, WorkerEvent, WorkerState
 from blueapi.worker.task import Task
@@ -71,6 +72,16 @@ def context() -> BlueskyContext:
             return scan.scan.scan_number
 
         ctx.run_engine.scan_id_source = _update_scan_num
+    if config().nexus.enabled:
+        if config().numtracker is None:
+            raise InvalidConfigError(
+                "NeXus writing has been enabled but numtracker is not configured - "
+                "it is required to decide where NeXus files are written."
+            )
+        # Imported lazily: bluesky_nexus pulls in ophyd, see pyproject.toml
+        from blueapi.service.nexus import NexusWriter
+
+        ctx.run_engine.subscribe(NexusWriter())
     return ctx
 
 

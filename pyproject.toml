@@ -48,6 +48,9 @@ server = [
     "aioca",
     "tiled[client]==0.2.18",
     "bluesky-tiled-plugins==2.0.11",                 # TiledWriter moved here from bluesky in 1.16
+    # Not on PyPI yet. It imports ophyd (v1) without declaring it, hence ophyd here
+    "bluesky-nexus @ git+https://github.com/bluesky/bluesky-nexus@ba9f7dd636e5c413c53162edd345d77991d51d01",
+    "ophyd",
     "httpx>=0.28.1",                                 # used by service/numtracker.py and service/authentication.py's TiledAuth
 ]
 

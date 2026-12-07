@@ -208,6 +208,20 @@
             "type": "object",
             "$id": "MetadataConfig"
         },
+        "NexusConfig": {
+            "additionalProperties": false,
+            "properties": {
+                "enabled": {
+                    "default": false,
+                    "description": "True if blueapi should write a NeXus file per run, next to the detector data in the numtracker data session directory",
+                    "title": "Enabled",
+                    "type": "boolean"
+                }
+            },
+            "title": "NexusConfig",
+            "type": "object",
+            "$id": "NexusConfig"
+        },
         "NumtrackerConfig": {
             "additionalProperties": false,
             "properties": {
@@ -553,6 +567,9 @@
         },
         "tiled": {
             "$ref": "TiledConfig"
+        },
+        "nexus": {
+            "$ref": "NexusConfig"
         },
         "env": {
             "$ref": "EnvironmentConfig"

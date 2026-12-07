@@ -292,6 +292,7 @@ def test_config_yaml_parsed(temp_yaml_config_file):
                 "enabled": False,
                 "url": "http://localhost:8407/",
             },
+            "nexus": {"enabled": False},
             "auth_token_path": None,
             "env": {
                 "events": {
@@ -358,6 +359,7 @@ def test_config_yaml_parsed(temp_yaml_config_file):
                 "enabled": False,
                 "url": "http://localhost:8407/",
             },
+            "nexus": {"enabled": False},
             "auth_token_path": None,
             "env": {
                 "sources": [

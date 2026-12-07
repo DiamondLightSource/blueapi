@@ -37,7 +37,6 @@ class DeviceCache:
             model = self._rest.get_device(name)
             device = DeviceRef(name=name, cache=self, model=model)
             self._cache[name] = device
-            setattr(self, model.name, device)
             return device
         except NotFoundError as e:
             raise AttributeError(f"No device named '{name}' available") from e

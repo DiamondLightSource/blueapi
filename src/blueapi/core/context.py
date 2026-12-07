@@ -359,7 +359,8 @@ class BlueskyContext:
 
         Raises:
             KeyError: If no name is found/supplied
-            ValueError: If the device specified has already been registered.
+            ValueError: If something has already been registered to the same name.
+                        NB: The device itself might not have been registered.
         """
         if not is_bluesky_compatible_device(device):
             raise TypeError(f"{device} is not a Bluesky compatible device")

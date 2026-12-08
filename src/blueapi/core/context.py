@@ -28,7 +28,7 @@ from pydantic.fields import FieldInfo
 from pydantic.json_schema import JsonSchemaValue, SkipJsonSchema
 from pydantic_core import CoreSchema, core_schema
 
-from blueapi import utils
+from blueapi import __version__, utils
 from blueapi.config import (
     ApplicationConfig,
     DeviceManagerSource,
@@ -137,9 +137,10 @@ class BlueskyContext:
     _warned_name_clash: bool = field(default=False, init=False, repr=False)
 
     def __post_init__(self, configuration: ApplicationConfig | None):
+        self.run_engine.md.setdefault("versions", {})["blueapi"] = __version__
+
         if not configuration:
             return
-
         if configuration.numtracker is not None:
             # The numtracker client itself is wired up by the service, see
             # blueapi.service.interface.context
@@ -223,6 +224,11 @@ class BlueskyContext:
                         )
                     self.with_device_manager(manager, mock)
 
+        self._register_children(
+            *self.devices.values()
+        )  # to deal with multiple device managers, register children after all
+        # top level devices from all device managers have been registered
+
         if not self.devices:
             LOGGER.warning(
                 "Context had no devices after loading environment - are all modules "
@@ -267,16 +273,11 @@ class BlueskyContext:
         fixtures = {"path_provider": self.path_provider} if self.path_provider else {}
         build_result = manager.build_and_connect(mock=mock, fixtures=fixtures)
 
-        registered_devices = []
         for name, device in build_result.devices.items():
             name = getattr(device, "name", name)
             self.register_device(
                 device, name, include_children=False
             )  # include_children=False so only register top-level devices not children
-            registered_devices.append(name)
-
-        # now that top level devices have been registered, register their child devices
-        self._register_children(*(self.devices[name] for name in registered_devices))
 
         if errs := build_result.build_errors:
             LOGGER.warning(
@@ -358,7 +359,8 @@ class BlueskyContext:
 
         Raises:
             KeyError: If no name is found/supplied
-            ValueError: If the device specified has already been registered.
+            ValueError: If something has already been registered to the same name.
+                        NB: The device itself might not have been registered.
         """
         if not is_bluesky_compatible_device(device):
             raise TypeError(f"{device} is not a Bluesky compatible device")
@@ -383,11 +385,18 @@ class BlueskyContext:
             parent = buffer.popleft()
             if not isinstance(parent.device, AsyncDevice):
                 continue
+            parent_registered = self.devices.get(parent.name) is parent
             for attr, device in parent.device.children():
-                if device.name and (child := self._add_device(device.name, device)):
-                    child.parent = parent
-                    parent.children[attr] = child
-                    buffer.append(child)
+                if not device.name:
+                    continue
+                child = (
+                    self._add_device(device.name, device) if parent_registered else None
+                )
+                if child is None:
+                    child = BlueapiDevice(device.name, device)
+                child.parent = parent
+                parent.children[attr] = child
+                buffer.append(child)
 
     def _add_device(self, name: str, device: Device) -> BlueapiDevice | None:
         """Add a device unless a different one is already registered as name."""

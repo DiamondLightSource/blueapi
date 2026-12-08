@@ -184,6 +184,7 @@ def test_get_devices(context_mock: MagicMock):
     assert my_axis.children.keys() == context.devices["my_axis"].children.keys()
     assert my_axis.children["velocity"].name == "my_axis-velocity"
     assert "user_readback" in my_axis.children
+    assert my_axis.children["user_readback"].name == "my_axis"
 
 
 @patch("blueapi.service.interface.context")

@@ -48,7 +48,7 @@ class DeviceModel(BlueapiBaseModel):
 
     @classmethod
     def from_entry(cls, entry: BlueapiDevice) -> "DeviceModel":
-        """build model from a registered entry and include its children"""
+        """build model from a device tree entry and including its children nested"""
         name = entry.name
         protocols = list(_protocol_info(entry.device))
         children = {}

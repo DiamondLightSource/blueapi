@@ -392,7 +392,10 @@ class BlueskyContext:
                 child = (
                     self._add_device(device.name, device) if parent_registered else None
                 )
-                if child is None:
+                if child is None:  # for cases such as motor user_readback
+                    # where _add_device would return None, it is still
+                    # made into a BlueapiDevice to get added to the tree
+                    # but it is not registered
                     child = BlueapiDevice(device.name, device)
                 child.parent = parent
                 parent.children[attr] = child

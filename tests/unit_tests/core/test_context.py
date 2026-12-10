@@ -35,7 +35,7 @@ from ophyd_async.epics.adaravis import AravisDetector
 from ophyd_async.epics.adcore import ADWriterFactory
 from ophyd_async.epics.motor import Motor
 from ophyd_async.sim import SimMotor
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from pydantic.json_schema import SkipJsonSchema
 from pytest import LogCaptureFixture
 
@@ -1050,3 +1050,46 @@ def test_token_url_set_for_tiled(
         )
     )
     assert context.tiled_conf.authentication.token_url == oidc_config.token_endpoint  # type:ignore
+
+
+def test_models_from_config_source_packages_are_allowed(
+    empty_context: BlueskyContext,
+):
+    from dodal.devices.electron_analyser.vgscienta import VGScientaRegion
+
+    assert not empty_context.is_allowed_model(VGScientaRegion)
+    empty_context.with_config(
+        EnvironmentConfig(sources=[PlanSource(module="dodal.plans")])
+    )
+    assert empty_context.is_allowed_model(VGScientaRegion)
+
+
+class SomeModel(BaseModel):
+    value: int
+
+
+def test_models_from_registered_plan_packages_are_allowed(
+    empty_context: BlueskyContext,
+):
+    assert not empty_context.is_allowed_model(SomeModel)
+    empty_context.register_plan(has_no_params)
+    assert empty_context.is_allowed_model(SomeModel)
+
+
+def test_non_models_are_not_allowed(empty_context: BlueskyContext):
+    empty_context.register_plan(has_no_params)
+    assert not empty_context.is_allowed_model(SomeConfigurable)
+    assert not empty_context.is_allowed_model(int)
+    assert not empty_context.is_allowed_model("not a type")  # type: ignore[arg-type]
+
+
+def test_settings_models_are_not_allowed(empty_context: BlueskyContext):
+    from pydantic_settings import BaseSettings
+
+    empty_context.model_packages.add(BaseSettings.__module__.split(".")[0])
+    empty_context.model_packages.add(__name__.split(".")[0])
+
+    class Settings(BaseSettings):
+        pass
+
+    assert not empty_context.is_allowed_model(Settings)

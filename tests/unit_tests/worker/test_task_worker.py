@@ -23,6 +23,7 @@ from blueapi.core import BlueskyContext, EventStream
 from blueapi.core.bluesky_types import DataEvent
 from blueapi.service.model import PlanModel
 from blueapi.utils.base_model import BlueapiBaseModel
+from blueapi.utils.type_tagging import encode_value
 from blueapi.worker import (
     Task,
     TaskStatus,
@@ -1163,3 +1164,116 @@ def test_string_default_is_not_treated_as_device_injection():
     # by mistake as the default plan value. The kwargs is provided by pydantic model
     # from schema.
     assert kwargs == {"arg": "primary"}
+
+
+class GenericPlanArgs(pydantic.BaseModel):
+    value1: int
+
+
+class SpecialisedPlanArgs[T](GenericPlanArgs):
+    value2: T
+
+
+def plan_with_model(val: SpecialisedPlanArgs) -> MsgGenerator:
+    yield from ()
+
+
+def plan_using_base_model(val: GenericPlanArgs) -> MsgGenerator:
+    yield from ()
+
+
+def plan_with_generic_model[T](val: T) -> MsgGenerator:
+    yield from ()
+
+
+@pytest.mark.parametrize(
+    "plan", [plan_with_model, plan_using_base_model, plan_with_generic_model]
+)
+def test_tagged_plan_args_are_converted_back_to_specialised_model(
+    context: BlueskyContext, plan: Callable[..., MsgGenerator]
+) -> None:
+    context.register_plan(plan)
+    model = SpecialisedPlanArgs[str](value1=1, value2="test")
+
+    task = Task(name=plan.__name__, params={"val": encode_value(model)})
+    _, kwargs = task.prepare_params(context)
+
+    assert type(kwargs["val"]) is SpecialisedPlanArgs[str]
+    assert kwargs["val"] == model
+
+
+def test_tagged_positional_plan_args_are_converted_back_to_specialised_model(
+    context: BlueskyContext,
+) -> None:
+    context.register_plan(plan_using_base_model)
+    model = SpecialisedPlanArgs[str](value1=1, value2="test")
+
+    task = Task(name="plan_using_base_model", args=[encode_value(model)])
+    args, _ = task.prepare_params(context)
+
+    assert type(args[0]) is SpecialisedPlanArgs[str]
+
+
+def test_untagged_plan_args_still_use_plan_annotations(
+    context: BlueskyContext,
+) -> None:
+    context.register_plan(plan_using_base_model)
+    context.register_plan(plan_with_generic_model)
+
+    base_task = Task(name="plan_using_base_model", params={"val": {"value1": 1}})
+    generic_task = Task(name="plan_with_generic_model", params={"val": {"value1": 1}})
+
+    assert base_task.prepare_params(context)[1] == {"val": GenericPlanArgs(value1=1)}
+    assert generic_task.prepare_params(context)[1] == {"val": {"value1": 1}}
+
+
+def test_tagged_model_must_still_match_plan_annotation(
+    context: BlueskyContext,
+) -> None:
+    context.register_plan(plan_using_base_model)
+    task = Task(
+        name="plan_using_base_model",
+        params={"val": encode_value(ModelReturn(foo=1, bar=[]))},
+    )
+
+    with pytest.raises(TaskParameterError):
+        task.prepare_params(context)
+
+
+def test_tagged_model_from_disallowed_package_is_not_rebuilt(
+    context: BlueskyContext,
+) -> None:
+    context.register_plan(plan_with_generic_model)
+    context.model_packages.discard(plan_with_generic_model.__module__.split(".")[0])
+    model = SpecialisedPlanArgs[str](value1=1, value2="test")
+
+    task = Task(name="plan_with_generic_model", params={"val": encode_value(model)})
+
+    assert task.prepare_params(context)[1] == {"val": {"value1": 1, "value2": "test"}}
+
+
+class ModelDevice(Movable[GenericPlanArgs]):
+    def __init__(self) -> None:
+        self.name = "model_device"
+        self.value: GenericPlanArgs | None = None
+
+    def set(self, value: GenericPlanArgs) -> Status:
+        async def set_value():
+            self.value = value
+
+        return AsyncStatus(set_value())
+
+
+def test_generic_set_plan_passes_model_to_device(context: BlueskyContext) -> None:
+    device = ModelDevice()
+    context.register_device(device)
+    model = SpecialisedPlanArgs[str](value1=1, value2="test")
+
+    task = Task(
+        name="set_absolute",
+        params={"movable": "model_device", "value": encode_value(model)},
+    )
+    task.do_task(context)
+
+    assert type(device.value) is SpecialisedPlanArgs[str]
+    assert device.value == model

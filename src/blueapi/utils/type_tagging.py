@@ -40,6 +40,13 @@ def _is_model(value: Any) -> bool:
     )
 
 
+# lru_cache stores the TypeAdapter created for each type and returns the stored
+# one on later calls with the same type, instead of creating a new one each time.
+# This matters for dataclasses: every new TypeAdapter rebuilds the dataclass's
+# validation schema (~250x slower than reusing one), which adds up for e.g. lists
+# of dataclasses. Pydantic models are cheap either way, as their schema is stored
+# on the class. maxsize bounds memory, as every parametrized generic is a
+# separate key; the least recently used adapter is dropped first.
 @lru_cache(maxsize=256)
 def _adapter(cls: Any) -> TypeAdapter:
     return TypeAdapter(cls)

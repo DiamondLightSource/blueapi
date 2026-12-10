@@ -44,6 +44,7 @@ from blueapi.utils import (
 )
 from blueapi.utils.invalid_config_error import InvalidConfigError
 from blueapi.utils.path_provider import StartDocumentPathProvider
+from blueapi.utils.type_tagging import is_model_type
 
 from .bluesky_types import (
     BLUESKY_PROTOCOLS,
@@ -178,7 +179,7 @@ class BlueskyContext:
 
     def allow_models(self, path: str) -> None:
         """
-        Allow pydantic models to be sent as plan arguments with their concrete
+        Allow pydantic models and dataclasses to be sent as plan arguments with their
         type preserved, rather than being converted to the type the plan is
         annotated with.
 
@@ -189,7 +190,7 @@ class BlueskyContext:
                 (e.g. "ophyd_async.core.TriggerInfo")
 
         Raises:
-            ValueError: If the path is neither a module nor a pydantic model
+            ValueError: If the path is neither a module nor a model or dataclass
         """
         try:
             module = import_module(path)
@@ -203,10 +204,10 @@ class BlueskyContext:
                 model = getattr(import_module(module_name), class_name, None)
             except (ModuleNotFoundError, ValueError):
                 model = None
-            if not (isinstance(model, type) and issubclass(model, BaseModel)):
+            if not is_model_type(model):
                 raise ValueError(
                     f"Cannot allow models from '{path}': it is neither a module "
-                    "nor a pydantic model"
+                    "nor a pydantic model or dataclass"
                 ) from None
             LOGGER.info("Allowing model %s as a typed plan argument", path)
             self._allowed_model_classes.add(model)
@@ -216,7 +217,7 @@ class BlueskyContext:
 
     def is_allowed_model(self, model: type) -> bool:
         """
-        Check whether a pydantic model named by a client may be constructed when
+        Check whether a model or dataclass named by a client may be constructed when
         preparing plan arguments. Only models allowed via `allow_models` (or the
         `models` environment config) may be constructed, so a client cannot
         construct arbitrary types on the server.
@@ -227,7 +228,7 @@ class BlueskyContext:
         Returns:
             bool: True if the model may be constructed
         """
-        if not (isinstance(model, type) and issubclass(model, BaseModel)):
+        if not is_model_type(model):
             return False
         # Settings models read environment variables and files when constructed
         if (settings := sys.modules.get("pydantic_settings")) is not None and (

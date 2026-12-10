@@ -674,7 +674,7 @@ def test_nested_tree_structure_of_devices(empty_context: BlueskyContext):
             "motor",
             motor,
             children={
-                # same name as the motor, so a tree-only node, not in ctx.devices
+                # same name as the motor, so only in tree, not in ctx.devices
                 "user_readback": BlueapiDevice("motor", motor.user_readback),
                 "velocity": BlueapiDevice("motor-velocity", motor.velocity),
                 "acceleration_time": BlueapiDevice(

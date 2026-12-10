@@ -383,7 +383,9 @@ class BlueskyContext:
         buffer = deque(devices)
         while buffer:
             parent = buffer.popleft()
-            if not isinstance(parent.device, AsyncDevice):
+            if not isinstance(
+                parent.device, AsyncDevice
+            ):  # check for ophyd devices which don't have children
                 continue
             parent_registered = self.devices.get(parent.name) is parent
             for attr, device in parent.device.children():
@@ -391,7 +393,7 @@ class BlueskyContext:
                     continue
                 child = (
                     self._add_device(device.name, device) if parent_registered else None
-                )
+                )  # only register child device if its parent has been registered
                 if child is None:  # for cases such as motor user_readback
                     # where _add_device would return None, it is still
                     # made into a BlueapiDevice to get added to the tree

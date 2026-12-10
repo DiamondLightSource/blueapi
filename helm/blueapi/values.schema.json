@@ -564,7 +564,7 @@
                 },
                 "models": {
                     "title": "Models",
-                    "description": "Pydantic models that clients may send as plan arguments with their concrete type preserved. Each entry is either a module, allowing all models defined in it and its submodules (e.g. 'ophyd_async.core'), or a single model class (e.g. 'ophyd_async.core.TriggerInfo').",
+                    "description": "Pydantic models and dataclasses that clients may send as plan arguments with their concrete type preserved. Each entry is either a module, allowing all models and dataclasses defined in it and its submodules (e.g. 'ophyd_async.core'), or a single class (e.g. 'ophyd_async.core.TriggerInfo').",
                     "default": [],
                     "type": "array",
                     "items": {

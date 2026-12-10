@@ -44,6 +44,7 @@ from blueapi.service.protocol import (
     Unauthorized,
     Update,
 )
+from blueapi.utils.type_tagging import encode_value
 from blueapi.worker import TrackableTask, WorkerState
 from blueapi.worker.event import ProgressEvent, WorkerEvent
 
@@ -259,7 +260,9 @@ class BlueapiRestClient:
             TaskResponse,
             method="POST",
             get_exception=_create_task_exceptions,
-            data=task.model_dump(mode="json", fallback=_task_model_fallback),
+            data=_tag_model_types(task).model_dump(
+                mode="json", fallback=_task_model_fallback
+            ),
         )
 
     def clear_task(self, task_id: str) -> TaskResponse:
@@ -370,7 +373,11 @@ class BlueapiRestClient:
                 additional_headers=headers,
                 user_agent_header=USER_AGENT,
             ) as ws:
-                ws.send(Submit(task=req).model_dump_json(fallback=_task_model_fallback))
+                ws.send(
+                    Submit(task=_tag_model_types(req)).model_dump_json(
+                        fallback=_task_model_fallback
+                    )
+                )
                 for message in ws:
                     event = ControlResponse.validate_json(message)
                     match event:
@@ -427,6 +434,17 @@ def __getattr__(name: str):
 
 class ServiceUnavailableError(Exception):
     pass
+
+
+def _tag_model_types(task: TaskRequest) -> TaskRequest:
+    """Tag pydantic models in a task's arguments with their types so the
+    server can rebuild them, see blueapi.utils.type_tagging"""
+    return task.model_copy(
+        update={
+            "args": encode_value(task.args),
+            "params": {name: encode_value(v) for name, v in task.params.items()},
+        }
+    )
 
 
 def _task_model_fallback(obj: Any) -> Any:

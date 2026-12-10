@@ -1,0 +1,192 @@
+import sys
+from enum import StrEnum
+from typing import TypeVar
+
+import pytest
+from pydantic import BaseModel, Field
+
+from blueapi.utils.type_tagging import (
+    TYPE_KEY,
+    decode_value,
+    encode_value,
+    qualified_type_name,
+    resolve_type_name,
+)
+
+T = TypeVar("T")
+
+THIS_MODULE = __name__
+
+
+class Mode(StrEnum):
+    A = "a"
+    B = "b"
+
+
+class Base(BaseModel):
+    value1: int
+
+
+class Child(Base):
+    value2: str
+
+
+class Container(BaseModel):
+    item: Base
+    items: list[Base] = Field(default_factory=list)
+
+
+class GenericModel[T](BaseModel):
+    value: T
+
+
+class Aliased(BaseModel):
+    some_field: int = Field(alias="someField")
+
+
+def allow_all(_: type) -> bool:
+    return True
+
+
+def allow_none(_: type) -> bool:
+    return False
+
+
+def test_qualified_type_name_of_plain_model():
+    assert qualified_type_name(Child) == f"{THIS_MODULE}.Child"
+
+
+def test_qualified_type_name_of_parametrized_generic():
+    assert (
+        qualified_type_name(GenericModel[Mode])
+        == f"{THIS_MODULE}.GenericModel[{THIS_MODULE}.Mode]"
+    )
+
+
+def test_qualified_type_name_of_builtin_parameter():
+    assert (
+        qualified_type_name(GenericModel[int])
+        == f"{THIS_MODULE}.GenericModel[builtins.int]"
+    )
+
+
+def test_qualified_type_name_of_unparametrized_generic_falls_back_to_origin():
+    unparametrized = GenericModel[T]  # type: ignore[valid-type]
+    assert qualified_type_name(unparametrized) == f"{THIS_MODULE}.GenericModel"
+
+
+def test_qualified_type_name_of_local_class_is_none():
+    class Local(BaseModel):
+        pass
+
+    assert qualified_type_name(Local) is None
+
+
+def test_encode_adds_type():
+    assert encode_value(Child(value1=1, value2="x")) == {
+        TYPE_KEY: f"{THIS_MODULE}.Child",
+        "value1": 1,
+        "value2": "x",
+    }
+
+
+def test_encode_leaves_other_values_unchanged():
+    assert encode_value({"a": [1, "b", None]}) == {"a": [1, "b", None]}
+
+
+def test_encode_tags_nested_models():
+    encoded = encode_value(
+        Container(item=Child(value1=1, value2="x"), items=[Base(value1=2)])
+    )
+    assert encoded[TYPE_KEY] == f"{THIS_MODULE}.Container"
+    assert encoded["item"][TYPE_KEY] == f"{THIS_MODULE}.Child"
+    assert encoded["items"][0][TYPE_KEY] == f"{THIS_MODULE}.Base"
+
+
+def test_encode_uses_aliases():
+    assert encode_value(Aliased(someField=3))["someField"] == 3
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        Child(value1=1, value2="x"),
+        Container(
+            item=Child(value1=1, value2="x"), items=[Child(value1=2, value2="y")]
+        ),
+        GenericModel[Mode](value=Mode.B),
+        GenericModel[Child](value=Child(value1=1, value2="x")),
+        Aliased(someField=3),
+    ],
+)
+def test_round_trip_preserves_type(model: BaseModel):
+    decoded = decode_value(encode_value(model), allow_all)
+    assert type(decoded) is type(model)
+    assert decoded == model
+
+
+def test_round_trip_preserves_nested_subclass():
+    decoded = decode_value(
+        encode_value(Container(item=Child(value1=1, value2="x"))), allow_all
+    )
+    assert isinstance(decoded.item, Child)
+
+
+def test_round_trip_in_containers():
+    decoded = decode_value(
+        encode_value({"a": [Child(value1=1, value2="x")]}), allow_all
+    )
+    assert isinstance(decoded["a"][0], Child)
+
+
+def test_disallowed_type_falls_back_to_dict():
+    decoded = decode_value(encode_value(Child(value1=1, value2="x")), allow_none)
+    assert decoded == {"value1": 1, "value2": "x"}
+
+
+@pytest.mark.parametrize(
+    "type_name",
+    [
+        "not.a.real.module.Model",
+        f"{THIS_MODULE}.DoesNotExist",
+        f"{THIS_MODULE}.Mode",  # not a pydantic model
+        f"{THIS_MODULE}.GenericModel[{THIS_MODULE}.DoesNotExist]",
+        f"{THIS_MODULE}.GenericModel[",
+        f"{THIS_MODULE}.GenericModel[a]]",
+        f"{THIS_MODULE}.Child[builtins.int]",  # not generic
+        "builtins",
+    ],
+)
+def test_unresolvable_type_falls_back_to_dict(type_name: str):
+    assert resolve_type_name(type_name, allow_all) is None
+    assert decode_value({TYPE_KEY: type_name, "value1": 1}, allow_all) == {"value1": 1}
+
+
+def test_non_string_type_falls_back_to_dict():
+    assert decode_value({TYPE_KEY: 5, "value1": 1}, allow_all) == {"value1": 1}
+
+
+def test_disallowed_generic_parameter_is_rejected():
+    def allow_only_generic(cls: type) -> bool:
+        return cls is GenericModel
+
+    assert (
+        resolve_type_name(
+            f"{THIS_MODULE}.GenericModel[{THIS_MODULE}.Child]", allow_only_generic
+        )
+        is None
+    )
+    assert (
+        resolve_type_name(
+            f"{THIS_MODULE}.GenericModel[{THIS_MODULE}.Mode]", allow_only_generic
+        )
+        is GenericModel[Mode]
+    )
+
+
+def test_resolving_does_not_import_modules():
+    # An installed module that nothing else in the test suite imports
+    module = "tabnanny"
+    assert module not in sys.modules
+    assert resolve_type_name(f"{module}.NannyNag", allow_all) is None
+    assert module not in sys.modules

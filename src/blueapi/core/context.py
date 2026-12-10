@@ -106,10 +106,6 @@ def qualified_generic_name(target: type) -> str:
     return f"{qualified_name(target)}{subscript}"
 
 
-def _root_package(module: str) -> str:
-    return module.split(".")[0]
-
-
 def is_bluesky_type(typ: Any) -> bool:
     return (
         typ in BLUESKY_PROTOCOLS
@@ -137,9 +133,10 @@ class BlueskyContext:
     devices: dict[str, BlueapiDevice] = field(default_factory=dict)
 
     _reference_cache: dict[type, type] = field(default_factory=dict)
-    # Top level packages that pydantic models sent as plan arguments may be
-    # rebuilt from, see blueapi.utils.type_tagging
-    model_packages: set[str] = field(default_factory=set)
+    # Pydantic models that may be rebuilt from the type sent by a client with a
+    # plan argument, see blueapi.utils.type_tagging and allow_models
+    _allowed_model_modules: set[str] = field(default_factory=set, repr=False)
+    _allowed_model_classes: set[type] = field(default_factory=set, repr=False)
     _warned_name_clash: bool = field(default=False, init=False, repr=False)
 
     def __post_init__(self, configuration: ApplicationConfig | None):
@@ -179,13 +176,50 @@ class BlueskyContext:
                 tiled_conf.authentication.token_url = configuration.oidc.token_endpoint
             self.tiled_conf = tiled_conf
 
+    def allow_models(self, path: str) -> None:
+        """
+        Allow pydantic models to be sent as plan arguments with their concrete
+        type preserved, rather than being converted to the type the plan is
+        annotated with.
+
+        Args:
+            path: Either a module, allowing all models defined in it or its
+                submodules (e.g. "ophyd_async.core" allows
+                "ophyd_async.core._detector.TriggerInfo"), or a single model class
+                (e.g. "ophyd_async.core.TriggerInfo")
+
+        Raises:
+            ValueError: If the path is neither a module nor a pydantic model
+        """
+        try:
+            module = import_module(path)
+        except ModuleNotFoundError as e:
+            if e.name != path:
+                # Either a parent module is missing or the module failed to
+                # import one of its own dependencies
+                raise
+            module_name, _, class_name = path.rpartition(".")
+            try:
+                model = getattr(import_module(module_name), class_name, None)
+            except (ModuleNotFoundError, ValueError):
+                model = None
+            if not (isinstance(model, type) and issubclass(model, BaseModel)):
+                raise ValueError(
+                    f"Cannot allow models from '{path}': it is neither a module "
+                    "nor a pydantic model"
+                ) from None
+            LOGGER.info("Allowing model %s as a typed plan argument", path)
+            self._allowed_model_classes.add(model)
+        else:
+            LOGGER.info("Allowing models from %s as typed plan arguments", path)
+            self._allowed_model_modules.add(module.__name__)
+
     def is_allowed_model(self, model: type) -> bool:
         """
         Check whether a pydantic model named by a client may be constructed when
-        preparing plan arguments.
-
-        Only models defined in packages that plans or devices are loaded from
-        are allowed, so a client cannot construct arbitrary types on the server.
+        preparing plan arguments. Only models allowed via `allow_models` (or the
+        `models` environment config) may be constructed, so a client cannot
+        construct arbitrary types on the server.
 
         Args:
             model: The type named by the client
@@ -200,7 +234,12 @@ class BlueskyContext:
             issubclass(model, settings.BaseSettings)
         ):
             return False
-        return _root_package(model.__module__) in self.model_packages
+        if model in self._allowed_model_classes:
+            return True
+        return any(
+            model.__module__ == module or model.__module__.startswith(f"{module}.")
+            for module in self._allowed_model_modules
+        )
 
     def find_device(self, addr: str | list[str]) -> Device | None:
         """
@@ -228,11 +267,13 @@ class BlueskyContext:
 
         package_map = metadata.packages_distributions()
         packages = {src.module.split(".")[0] for src in config.sources}
-        self.model_packages.update(packages)
         for pkg in packages:
             if root_pkg := package_map.get(pkg):
                 version = metadata.version(root_pkg[0])
                 LOGGER.info("Using package %s[%s]", root_pkg[0], version)
+
+        for models in config.models:
+            self.allow_models(models)
 
         for source in config.sources:
             mod = import_module(source.module)
@@ -349,7 +390,6 @@ class BlueskyContext:
             **self._type_spec_for_function(plan),  # type: ignore
         )
         LOGGER.debug("Registering plan %s from %s", plan.__name__, plan.__module__)
-        self.model_packages.add(_root_package(plan.__module__))
         self.plans[plan.__name__] = Plan(
             name=plan.__name__,
             model=model,

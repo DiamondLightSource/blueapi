@@ -148,6 +148,16 @@ class EnvironmentConfig(BlueapiBaseModel):
     ] = Field(default=[])
     events: WorkerEventConfig = Field(default_factory=WorkerEventConfig)
     metadata: MetadataConfig | None = Field(default=None)
+    models: list[str] = Field(
+        default=[],
+        description=(
+            "Pydantic models that clients may send as plan arguments with their "
+            "concrete type preserved. Each entry is either a module, allowing all "
+            "models defined in it and its submodules (e.g. 'ophyd_async.core'), or "
+            "a single model class (e.g. 'ophyd_async.core.TriggerInfo')."
+        ),
+        exclude_if=lambda models: not models,
+    )
 
 
 class GraylogConfig(BlueapiBaseModel):

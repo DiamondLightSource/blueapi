@@ -93,6 +93,10 @@ def encode_value(value: Any) -> Any:
 
 def _encode_model(model: BaseModel) -> dict[str, Any]:
     data = model.model_dump(mode="json", by_alias=True)
+    # Computed fields are derived from the other fields and cannot be passed back
+    # in when the model is rebuilt (fails for models that forbid extra fields)
+    for name, computed in type(model).model_computed_fields.items():
+        data.pop(computed.alias or name, None)
     # Nested models are dumped as plain dicts - replace them with tagged
     # versions so their concrete types are preserved too
     for name, field in type(model).model_fields.items():

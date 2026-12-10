@@ -1,14 +1,18 @@
 import dataclasses
 import itertools
 import threading
+import time
 from collections.abc import Callable, Iterable
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from queue import Full
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
+import bluesky.plan_stubs as bps
 import pydantic
 import pytest
+from bluesky import Msg
+from bluesky._vendor.super_state_machine.errors import TransitionError
 from bluesky.protocols import Movable, Readable, Status
 from bluesky.utils import MsgGenerator
 from dodal.common import inject
@@ -33,8 +37,9 @@ from blueapi.worker import (
     WorkerEvent,
     WorkerState,
 )
-from blueapi.worker.event import TaskResult, TaskStatusEnum
+from blueapi.worker.event import TaskError, TaskResult, TaskStatusEnum
 from blueapi.worker.task import TaskParameterError
+from blueapi.worker.task_worker import AbortSignal
 
 _SIMPLE_TASK = Task(name="sleep", params={"time": 0.0})
 _LONG_TASK = Task(name="sleep", params={"time": 1.0})
@@ -596,21 +601,18 @@ def take_events_from_streams(
     ],
 )
 def test_get_tasks(worker: TaskWorker, status, expected_task_ids):
+    # A task that has started is tracked via _current, not _pending_tasks
+    worker._current = TrackableTask(
+        task_id="task1",
+        task=Task(name="set_absolute", params={"movable": "fake_device", "value": 4.0}),
+        is_pending=False,
+    )
     worker._pending_tasks = {
-        "task1": TrackableTask(
-            task_id="task1",
-            task=Task(
-                name="set_absolute", params={"movable": "fake_device", "value": 4.0}
-            ),
-            is_complete=False,
-            is_pending=False,
-        ),
         "task2": TrackableTask(
             task_id="task2",
             task=Task(
                 name="set_absolute", params={"movable": "fake_device", "value": 4.0}
             ),
-            is_complete=False,
             is_pending=True,
         ),
     }
@@ -620,7 +622,7 @@ def test_get_tasks(worker: TaskWorker, status, expected_task_ids):
             task=Task(
                 name="set_absolute", params={"movable": "fake_device", "value": 4.0}
             ),
-            is_complete=True,
+            outcome=TaskResult.from_result(None),
             is_pending=False,
         ),
     }
@@ -635,7 +637,10 @@ def test_submitting_completed_task_fails(worker: TaskWorker):
     with pytest.raises(ValueError):
         worker._submit_trackable_task(
             TrackableTask(
-                task_id="task1", task=_SIMPLE_TASK, is_complete=True, is_pending=False
+                task_id="task1",
+                task=_SIMPLE_TASK,
+                outcome=TaskResult.from_result(None),
+                is_pending=False,
             )
         )
 
@@ -757,10 +762,6 @@ def test_cycle_without_otel_context(mock_logger: Mock, inert_worker: TaskWorker)
 
     inert_worker._cycle()
     assert inert_worker._current_task_otel_context is None
-    # Bad way to tell that this branch has been run, but I can't think of a better way
-    # Have to set these values to match output
-    task.is_complete = False
-    task.is_pending = True
     mock_logger.info.assert_called_with(
         "Task ran successfully - returned: %s", None, extra={"task_id": "0"}
     )
@@ -1163,3 +1164,463 @@ def test_string_default_is_not_treated_as_device_injection():
     # by mistake as the default plan value. The kwargs is provided by pydantic model
     # from schema.
     assert kwargs == {"arg": "primary"}
+
+
+#
+# Pausing, resuming and cancelling
+#
+
+_CLEANUP_DELAY = 1.0
+_RESUMED_PLAN_DURATION = 1.5
+
+
+def pausing_plan() -> MsgGenerator:
+    yield from bps.pause()
+
+
+def twice_pausing_plan() -> MsgGenerator:
+    yield from bps.pause()
+    yield from bps.pause()
+
+
+def pausing_plan_with_slow_cleanup() -> MsgGenerator:
+    try:
+        yield from bps.pause()
+    finally:
+        time.sleep(_CLEANUP_DELAY)
+
+
+def pause_then_return_plan() -> MsgGenerator:
+    yield from bps.pause()
+    return 42
+
+
+def pause_then_fail_plan() -> MsgGenerator:
+    yield from bps.pause()
+    raise ValueError("failed after resume")
+
+
+def pause_then_sleep_plan() -> MsgGenerator:
+    yield from bps.pause()
+    yield from bps.sleep(_RESUMED_PLAN_DURATION)
+
+
+def no_checkpoint_plan() -> MsgGenerator:
+    # Without a checkpoint the RunEngine cannot rewind, so it aborts on pause
+    yield from bps.clear_checkpoint()
+    yield from bps.sleep(_RESUMED_PLAN_DURATION)
+
+
+class SlowToResumeDevice:
+    """The RunEngine stays paused while it waits for this to resume"""
+
+    name = "slow_to_resume"
+
+    def pause(self) -> None: ...
+
+    def resume(self) -> None:
+        time.sleep(_CLEANUP_DELAY)
+
+
+def begin_task_and_wait_until_paused(
+    worker: TaskWorker,
+    task_id: str,
+    timeout: float = 5.0,
+) -> None:
+    paused: Future[list[WorkerEvent]] = take_events(
+        worker.worker_events,
+        lambda e: e.state == WorkerState.PAUSED,
+    )
+    worker.begin_task(task_id)
+    paused.result(timeout=timeout)
+
+
+def run_until_paused(worker: TaskWorker, plan: Callable[[], MsgGenerator]) -> str:
+    worker._ctx.register_plan(plan)
+    task_id = worker.submit_task(Task(name=plan.__name__))
+    begin_task_and_wait_until_paused(worker, task_id)
+    return task_id
+
+
+def begin_task_and_wait_until_running(worker: TaskWorker, task: Task) -> str:
+    task_id = worker.submit_task(task)
+    running: Future[list[WorkerEvent]] = take_events(
+        worker.worker_events, lambda e: e.state == WorkerState.RUNNING
+    )
+    worker.begin_task(task_id)
+    running.result(timeout=5.0)
+    return task_id
+
+
+def wait_until_complete(worker: TaskWorker, action: Callable[[], Any]) -> WorkerEvent:
+    complete: Future[list[WorkerEvent]] = take_events(
+        worker.worker_events, lambda e: e.is_complete()
+    )
+    action()
+    return complete.result(timeout=5.0)[-1]
+
+
+def test_pause_does_not_publish_error_event(worker: TaskWorker) -> None:
+    worker._ctx.register_plan(pausing_plan)
+    task_id = worker.submit_task(Task(name="pausing_plan"))
+    events: Future[list[WorkerEvent]] = take_events(
+        worker.worker_events, lambda e: e.state == WorkerState.PAUSED
+    )
+    worker.begin_task(task_id)
+
+    assert all(e.errors == [] for e in events.result(timeout=5.0))
+
+
+def test_worker_state_is_paused(worker: TaskWorker) -> None:
+    run_until_paused(worker, pausing_plan)
+
+    assert worker.state == WorkerState.PAUSED
+
+
+def test_paused_task_is_active_but_not_pending_or_complete(
+    worker: TaskWorker,
+) -> None:
+    task_id = run_until_paused(worker, pausing_plan)
+
+    task = worker.get_task_by_id(task_id)
+    assert task is not None
+    assert not task.is_complete
+    assert worker.get_active_task() is task
+    assert worker.get_tasks(TaskStatusEnum.RUNNING) == [task]
+    assert worker.get_tasks(TaskStatusEnum.PENDING) == []
+    assert worker.get_tasks(TaskStatusEnum.COMPLETE) == []
+    assert worker.get_tasks() == [task]
+
+
+def test_finished_task_not_reported_as_running(worker: TaskWorker) -> None:
+    task_id = worker.submit_task(_SIMPLE_TASK)
+    begin_task_and_wait_until_complete(worker, task_id)
+
+    assert worker.get_tasks(TaskStatusEnum.RUNNING) == []
+    assert [t.task_id for t in worker.get_tasks(TaskStatusEnum.COMPLETE)] == [task_id]
+
+
+def test_resume_after_pause_completes_task(worker: TaskWorker) -> None:
+    task_id = run_until_paused(worker, pausing_plan)
+
+    event = wait_until_complete(worker, worker.resume)
+
+    assert event.task_status is not None
+    assert event.task_status.task_id == task_id
+    assert not event.task_status.task_failed
+    assert event.errors == []
+    assert worker.get_tasks(TaskStatusEnum.COMPLETE)[0].task_id == task_id
+
+
+def test_resumed_task_records_plan_return_value(worker: TaskWorker) -> None:
+    # Not the RunEngineResult that RunEngine.resume() returns
+    task_id = run_until_paused(worker, pause_then_return_plan)
+
+    event = wait_until_complete(worker, worker.resume)
+
+    assert event.task_status is not None
+    assert event.task_status.result == TaskResult(result=42, type="int")
+    task = worker.get_task_by_id(task_id)
+    assert task is not None
+    assert task.outcome == TaskResult(result=42, type="int")
+
+
+def test_task_failing_after_resume_is_recorded(worker: TaskWorker) -> None:
+    task_id = run_until_paused(worker, pause_then_fail_plan)
+
+    event = wait_until_complete(worker, worker.resume)
+
+    assert event.task_status is not None
+    assert event.task_status.task_failed
+    assert event.errors == ["failed after resume"]
+    task = worker.get_task_by_id(task_id)
+    assert task is not None
+    assert task.outcome == TaskError(type="ValueError", message="failed after resume")
+
+
+def test_resume_returns_before_resumed_plan_finishes(worker: TaskWorker) -> None:
+    run_until_paused(worker, pause_then_sleep_plan)
+    complete: Future[list[WorkerEvent]] = take_events(
+        worker.worker_events, lambda e: e.is_complete()
+    )
+
+    start = time.monotonic()
+    worker.resume()
+    elapsed = time.monotonic() - start
+
+    assert elapsed < _RESUMED_PLAN_DURATION / 2
+    assert worker.state == WorkerState.RUNNING
+    complete.result(timeout=5.0)
+
+
+def test_resume_re_pauses_when_plan_pauses_again(worker: TaskWorker) -> None:
+    task_id = run_until_paused(worker, twice_pausing_plan)
+    paused_again: Future[list[WorkerEvent]] = take_events(
+        worker.worker_events, lambda e: e.state == WorkerState.PAUSED
+    )
+
+    worker.resume()
+    paused_again.result(timeout=5.0)
+
+    assert worker.state == WorkerState.PAUSED
+    task = worker.get_active_task()
+    assert task is not None
+    assert task.task_id == task_id
+    assert not task.is_complete
+
+
+def test_simultaneous_resumes_only_resume_once(worker: TaskWorker) -> None:
+    # A second resume while the first is still in progress must not go on to
+    # resume the plan's second pause
+    device = SlowToResumeDevice()
+
+    def plan() -> MsgGenerator:
+        yield Msg("null", device)
+        yield from bps.pause()
+        yield from bps.pause()
+
+    worker._ctx.register_plan(plan)
+    task_id = worker.submit_task(Task(name="plan"))
+    begin_task_and_wait_until_paused(worker, task_id)
+    paused_again: Future[list[WorkerEvent]] = take_events(
+        worker.worker_events, lambda e: e.state == WorkerState.PAUSED
+    )
+
+    with ThreadPoolExecutor(1) as executor:
+        first = executor.submit(worker.resume)
+        time.sleep(_CLEANUP_DELAY / 4)  # first is waiting for the device
+        worker.resume()
+        first.result(timeout=5.0)
+    paused_again.result(timeout=5.0)
+
+    task = worker.get_task_by_id(task_id)
+    assert task is not None
+    assert not task.is_complete
+    assert worker.state == WorkerState.PAUSED
+    worker.cancel_active_task(failure=False)
+
+
+def test_resume_when_idle_does_nothing(worker: TaskWorker) -> None:
+    task_id = worker.submit_task(_SIMPLE_TASK)
+    begin_task_and_wait_until_complete(worker, task_id)
+    events: list[WorkerEvent] = []
+    worker.worker_events.subscribe(events.append)
+
+    worker.resume()
+
+    assert worker.state == WorkerState.IDLE
+    assert events == []
+
+
+def test_resume_while_running_does_not_block_next_task(worker: TaskWorker) -> None:
+    task_id = begin_task_and_wait_until_running(worker, _LONG_TASK)
+    complete: Future[list[WorkerEvent]] = take_events(
+        worker.worker_events, lambda e: e.is_complete()
+    )
+
+    worker.resume()
+    complete.result(timeout=5.0)
+
+    task = worker.get_task_by_id(task_id)
+    assert task is not None
+    assert task.outcome == TaskResult.from_result(None)
+    next_task = worker.submit_task(_SIMPLE_TASK)
+    assert not begin_task_and_wait_until_complete(worker, next_task)[-1].is_error()
+
+
+def test_can_run_task_after_resume(worker: TaskWorker) -> None:
+    run_until_paused(worker, pausing_plan)
+    wait_until_complete(worker, worker.resume)
+
+    task_id = worker.submit_task(_SIMPLE_TASK)
+    events = begin_task_and_wait_until_complete(worker, task_id)
+
+    assert events[-1].task_status is not None
+    assert events[-1].task_status.task_complete
+
+
+def test_cannot_begin_task_while_paused(worker: TaskWorker) -> None:
+    run_until_paused(worker, pausing_plan)
+    task_id = worker.submit_task(_SIMPLE_TASK)
+
+    with pytest.raises(WorkerBusyError):
+        worker.begin_task(task_id)
+    worker.cancel_active_task(failure=False)
+
+
+def test_abort_paused_task(worker: TaskWorker) -> None:
+    task_id = run_until_paused(worker, pausing_plan)
+
+    event = wait_until_complete(worker, lambda: worker.cancel_active_task(failure=True))
+
+    assert event.state == WorkerState.IDLE
+    assert event.errors == ["Task aborted"]
+    assert event.task_status is not None
+    assert event.task_status.task_failed
+    assert event.task_status.result == TaskError(type="Abort", message="Task aborted")
+    assert worker.get_tasks(TaskStatusEnum.COMPLETE)[0].task_id == task_id
+
+
+def test_stop_paused_task(worker: TaskWorker) -> None:
+    task_id = run_until_paused(worker, pausing_plan)
+
+    event = wait_until_complete(
+        worker, lambda: worker.cancel_active_task(failure=False)
+    )
+
+    assert event.state == WorkerState.IDLE
+    assert event.errors == []
+    assert event.task_status is not None
+    assert not event.task_status.task_failed
+    assert event.task_status.result == TaskResult.from_result(None)
+    assert worker.get_tasks(TaskStatusEnum.COMPLETE)[0].task_id == task_id
+
+
+def test_abort_running_task(worker: TaskWorker) -> None:
+    task_id = begin_task_and_wait_until_running(worker, _LONG_TASK)
+
+    event = wait_until_complete(
+        worker, lambda: worker.cancel_active_task(failure=True, reason="mid-run")
+    )
+
+    assert event.errors == ["mid-run"]
+    assert event.task_status is not None
+    assert event.task_status.task_failed
+    assert event.task_status.result == TaskError(type="Abort", message="mid-run")
+    assert worker.get_tasks(TaskStatusEnum.COMPLETE)[0].task_id == task_id
+
+
+def test_stop_running_task_is_not_a_failure(worker: TaskWorker) -> None:
+    begin_task_and_wait_until_running(worker, _LONG_TASK)
+
+    event = wait_until_complete(
+        worker, lambda: worker.cancel_active_task(failure=False)
+    )
+
+    assert event.errors == []
+    assert event.task_status is not None
+    assert not event.task_status.task_failed
+    assert event.task_status.result == TaskResult.from_result(None)
+
+
+@pytest.mark.parametrize("paused", [True, False])
+def test_cancel_returns_once_outcome_is_recorded(
+    worker: TaskWorker, paused: bool
+) -> None:
+    if paused:
+        task_id = run_until_paused(worker, pausing_plan)
+    else:
+        task_id = begin_task_and_wait_until_running(worker, _LONG_TASK)
+
+    assert worker.cancel_active_task(failure=True) == task_id
+
+    task = worker.get_task_by_id(task_id)
+    assert task is not None
+    assert task.outcome == TaskError(type="Abort", message="Task aborted")
+    assert worker.get_tasks(TaskStatusEnum.COMPLETE) == [task]
+
+
+def test_cancel_paused_task_blocks_until_cleanup_finishes(
+    worker: TaskWorker,
+) -> None:
+    task_id = run_until_paused(worker, pausing_plan_with_slow_cleanup)
+
+    start = time.monotonic()
+    worker.cancel_active_task(failure=True)
+    elapsed = time.monotonic() - start
+
+    assert elapsed >= _CLEANUP_DELAY
+    task = worker.get_task_by_id(task_id)
+    assert task is not None
+    assert isinstance(task.outcome, TaskError)
+
+
+def test_cancel_request_ignored_if_plan_finishes_first(
+    worker: TaskWorker, fake_device: FakeDevice
+) -> None:
+    # A cancel that arrives as the plan finishes cannot interrupt it: the task
+    # must keep the plan's own outcome rather than be recorded as aborted
+    task_id = worker.submit_task(_INDEFINITE_TASK)
+    worker.begin_task(task_id)
+    with worker._interrupt_lock:
+        worker._abort_request = AbortSignal(task_id, failure=True, reason="too late")
+
+    wait_until_complete(worker, fake_device.event.set)
+
+    task = worker.get_task_by_id(task_id)
+    assert task is not None
+    assert isinstance(task.outcome, TaskResult)
+    assert task.errors == []
+    assert worker._abort_request is None
+
+
+def test_concurrent_resume_and_cancel_do_not_corrupt_state(
+    worker: TaskWorker,
+) -> None:
+    task_id = run_until_paused(worker, pausing_plan_with_slow_cleanup)
+
+    with ThreadPoolExecutor(1) as executor:
+        resumed = executor.submit(worker.resume)
+        time.sleep(_CLEANUP_DELAY / 4)
+        worker.cancel_active_task(failure=True, reason="changed my mind")
+        resumed.result(timeout=5.0)
+
+    task = worker.get_task_by_id(task_id)
+    assert task is not None
+    assert task.is_complete
+    assert worker.get_tasks(TaskStatusEnum.COMPLETE) == [task]
+    assert worker.get_tasks(TaskStatusEnum.RUNNING) == []
+
+
+def test_cancel_with_no_active_task_raises(worker: TaskWorker) -> None:
+    with pytest.raises(TransitionError):
+        worker.cancel_active_task()
+    task_id = worker.submit_task(_SIMPLE_TASK)
+    begin_task_and_wait_until_complete(worker, task_id)
+
+    with pytest.raises(TransitionError):
+        worker.cancel_active_task()
+
+
+def test_stopping_worker_while_paused_finishes_task(worker: TaskWorker) -> None:
+    task_id = run_until_paused(worker, pausing_plan)
+
+    worker.stop()
+
+    task = worker.get_task_by_id(task_id)
+    assert task is not None
+    assert task.outcome == TaskError(
+        type="Abort", message="Worker is stopping while the task was paused"
+    )
+    assert worker.get_tasks(TaskStatusEnum.COMPLETE) == [task]
+
+
+def test_pause_without_checkpoint_fails_task(worker: TaskWorker) -> None:
+    # The RunEngine aborts instead of pausing: the task must still finish,
+    # otherwise it would be left active forever and block new tasks
+    worker._ctx.register_plan(no_checkpoint_plan)
+    task_id = begin_task_and_wait_until_running(worker, Task(name="no_checkpoint_plan"))
+
+    event = wait_until_complete(worker, worker.pause)
+
+    assert event.task_status is not None
+    assert event.task_status.task_failed
+    task = worker.get_task_by_id(task_id)
+    assert task is not None
+    assert isinstance(task.outcome, TaskError)
+    assert worker.get_tasks(TaskStatusEnum.RUNNING) == []
+    assert worker.state == WorkerState.IDLE
+
+
+def test_get_active_task_returns_current_task_while_running(
+    worker: TaskWorker,
+    fake_device: FakeDevice,
+) -> None:
+    task_id = worker.submit_task(_INDEFINITE_TASK)
+    worker.begin_task(task_id)
+
+    active = worker.get_active_task()
+
+    assert active is not None
+    assert active.task_id == task_id
+    fake_device.event.set()

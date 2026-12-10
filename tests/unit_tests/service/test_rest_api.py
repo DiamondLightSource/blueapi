@@ -44,7 +44,7 @@ from blueapi.service.model import (
     WorkerTask,
 )
 from blueapi.service.runner import WorkerDispatcher
-from blueapi.worker.event import TaskStatus, WorkerEvent, WorkerState
+from blueapi.worker.event import TaskResult, TaskStatus, WorkerEvent, WorkerState
 from blueapi.worker.task import InvalidTaskParameter, Task, TaskParameterError
 from blueapi.worker.task_worker import TrackableTask
 
@@ -437,7 +437,7 @@ def test_put_plan_fails_if_not_idle(
 
     # Set to non idle
     mock_runner.run.return_value = TrackableTask(
-        task=Task(name="none"), task_id=task_id_current, is_complete=False
+        task=Task(name="none"), task_id=task_id_current
     )
 
     resp = client.put(v1_api_base + "/worker/task", json={"task_id": task_id_new})
@@ -452,7 +452,6 @@ def test_get_tasks(mock_runner: Mock, client: TestClient, v1_api_base: str) -> N
         TrackableTask(
             task_id="1",
             task=Task(name="first_task"),
-            is_complete=False,
             is_pending=True,
         ),
     ]
@@ -499,7 +498,7 @@ def test_get_tasks_by_status(
         TrackableTask(
             task_id="3",
             task=Task(name="third_task"),
-            is_complete=True,
+            outcome=TaskResult.from_result(42),
             is_pending=False,
         ),
     ]
@@ -518,7 +517,7 @@ def test_get_tasks_by_status(
                     "params": {},
                     "metadata": {},
                 },
-                "outcome": None,
+                "outcome": {"outcome": "success", "type": "int", "result": 42},
                 "task_id": "3",
             }
         ]
@@ -605,7 +604,7 @@ def test_set_active_task_active_task_complete(
     mock_runner.run.return_value = TrackableTask(
         task_id="1",
         task=Task(name="a_completed_task"),
-        is_complete=True,
+        outcome=TaskResult.from_result(42),
         is_pending=False,
     )
 
@@ -624,7 +623,6 @@ def test_set_active_task_worker_already_running(
     mock_runner.run.return_value = TrackableTask(
         task_id="1",
         task=Task(name="a_running_task"),
-        is_complete=False,
         is_pending=False,
     )
 

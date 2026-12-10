@@ -1,14 +1,17 @@
+import dataclasses
 import sys
 from enum import StrEnum
 from typing import TypeVar
 
 import pytest
 from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from blueapi.utils.type_tagging import (
     TYPE_KEY,
     decode_value,
     encode_value,
+    is_model_type,
     qualified_type_name,
     resolve_type_name,
 )
@@ -53,6 +56,41 @@ class WithComputed(BaseModel):
 
 class Aliased(BaseModel):
     some_field: int = Field(alias="someField")
+
+
+@dataclasses.dataclass
+class BaseDataclass:
+    value1: int
+
+
+@dataclasses.dataclass
+class ChildDataclass(BaseDataclass):
+    value2: Mode
+
+
+@dataclasses.dataclass
+class DataclassContainer:
+    item: BaseDataclass
+    model: Base
+
+
+class ModelWithDataclass(BaseModel):
+    item: BaseDataclass
+
+
+@dataclasses.dataclass
+class GenericDataclass[T]:
+    value: T
+
+
+@pydantic_dataclass(config=ConfigDict(extra="forbid"))
+class PydanticDataclass:
+    value: int
+
+    @computed_field
+    @property
+    def doubled(self) -> int:
+        return self.value * 2
 
 
 def allow_all(_: type) -> bool:
@@ -221,3 +259,83 @@ def test_resolving_does_not_import_modules():
     assert module not in sys.modules
     assert resolve_type_name(f"{module}.NannyNag", allow_all) is None
     assert module not in sys.modules
+
+
+@pytest.mark.parametrize(
+    "cls, expected",
+    [
+        (Base, True),
+        (BaseDataclass, True),
+        (PydanticDataclass, True),
+        (Mode, False),
+        (int, False),
+        (BaseDataclass(value1=1), False),  # an instance, not a type
+    ],
+)
+def test_is_model_type(cls, expected: bool):
+    assert is_model_type(cls) is expected
+
+
+def test_encode_dataclass_adds_type():
+    assert encode_value(ChildDataclass(value1=1, value2=Mode.A)) == {
+        TYPE_KEY: f"{THIS_MODULE}.ChildDataclass",
+        "value1": 1,
+        "value2": "a",
+    }
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        ChildDataclass(value1=1, value2=Mode.B),
+        PydanticDataclass(value=2),
+        DataclassContainer(
+            item=ChildDataclass(value1=1, value2=Mode.A),
+            model=Child(value1=2, value2="x"),
+        ),
+        ModelWithDataclass(item=ChildDataclass(value1=1, value2=Mode.A)),
+        GenericModel[ChildDataclass](value=ChildDataclass(value1=1, value2=Mode.A)),
+    ],
+)
+def test_dataclass_round_trip_preserves_type(value):
+    decoded = decode_value(encode_value(value), allow_all)
+    assert type(decoded) is type(value)
+    assert decoded == value
+
+
+def test_dataclass_round_trip_preserves_nested_subclasses():
+    decoded = decode_value(
+        encode_value(
+            DataclassContainer(
+                item=ChildDataclass(value1=1, value2=Mode.A),
+                model=Child(value1=2, value2="x"),
+            )
+        ),
+        allow_all,
+    )
+    assert isinstance(decoded.item, ChildDataclass)
+    assert isinstance(decoded.model, Child)
+
+
+def test_generic_dataclass_is_tagged_with_its_class():
+    # Generic dataclasses do not keep their parameters at runtime
+    encoded = encode_value(GenericDataclass[int](value=1))
+    assert encoded[TYPE_KEY] == f"{THIS_MODULE}.GenericDataclass"
+    assert decode_value(encoded, allow_all) == GenericDataclass(value=1)
+
+
+def test_parametrized_dataclass_name_is_resolved():
+    resolved = resolve_type_name(
+        f"{THIS_MODULE}.GenericDataclass[builtins.int]", allow_all
+    )
+    assert resolved == GenericDataclass[int]
+    assert decode_value(
+        {TYPE_KEY: f"{THIS_MODULE}.GenericDataclass[builtins.int]", "value": "3"},
+        allow_all,
+    ) == GenericDataclass(value=3)
+
+
+def test_disallowed_dataclass_falls_back_to_dict():
+    assert decode_value(
+        encode_value(ChildDataclass(value1=1, value2=Mode.A)), allow_none
+    ) == {"value1": 1, "value2": "a"}

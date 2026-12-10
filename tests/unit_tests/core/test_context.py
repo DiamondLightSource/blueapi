@@ -1092,6 +1092,23 @@ def test_allowing_a_module_does_not_allow_sibling_modules(
     assert not empty_context.is_allowed_model(TriggerInfo)
 
 
+@dataclass
+class SomeDataclass:
+    value: int
+
+
+def test_dataclasses_can_be_allowed(empty_context: BlueskyContext):
+    assert not empty_context.is_allowed_model(SomeDataclass)
+    empty_context.allow_models(f"{__name__}.SomeDataclass")
+    assert empty_context.is_allowed_model(SomeDataclass)
+    assert not empty_context.is_allowed_model(SomeModel)
+
+
+def test_dataclasses_in_allowed_modules_are_allowed(empty_context: BlueskyContext):
+    empty_context.allow_models(__name__)
+    assert empty_context.is_allowed_model(SomeDataclass)
+
+
 def test_allowing_a_class_allows_only_that_class(empty_context: BlueskyContext):
     from ophyd_async.core import TriggerInfo
 

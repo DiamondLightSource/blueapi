@@ -1305,3 +1305,31 @@ def test_tagged_models_from_allowed_third_party_module_are_rebuilt(
     _, kwargs = task.prepare_params(context)
 
     assert kwargs["val"] == trigger_info
+
+
+@dataclasses.dataclass
+class BaseDataclassArgs:
+    value1: int
+
+
+@dataclasses.dataclass
+class SpecialisedDataclassArgs(BaseDataclassArgs):
+    value2: str
+
+
+def plan_using_base_dataclass(val: BaseDataclassArgs) -> MsgGenerator:
+    yield from ()
+
+
+@pytest.mark.parametrize("plan", [plan_using_base_dataclass, plan_with_any])
+def test_tagged_dataclass_plan_args_are_converted_back_to_specialised_dataclass(
+    allowed_models_context: BlueskyContext, plan: Callable[..., MsgGenerator]
+) -> None:
+    allowed_models_context.register_plan(plan)
+    value = SpecialisedDataclassArgs(value1=1, value2="test")
+
+    task = Task(name=plan.__name__, params={"val": encode_value(value)})
+    _, kwargs = task.prepare_params(allowed_models_context)
+
+    assert type(kwargs["val"]) is SpecialisedDataclassArgs
+    assert kwargs["val"] == value

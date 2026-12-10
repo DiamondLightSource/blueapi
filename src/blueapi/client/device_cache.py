@@ -61,7 +61,7 @@ class DeviceCache:
         parent: "DeviceRef | None" = None,
     ) -> "DeviceRef":
         ref = DeviceRef(name=name, cache=self, model=model, parent=parent)
-        self._cache[model.name] = ref
+        self._cache[name] = ref
         for attr, child in model.children.items():
             ref.children[attr] = self._add_device(name + "." + attr, child, parent=ref)
 

@@ -34,6 +34,7 @@ class Child(Base):
 class Container(BaseModel):
     item: Base
     items: list[Base] = Field(default_factory=list)
+    by_name: dict[str, Base] = Field(default_factory=dict)
 
 
 class GenericModel[T](BaseModel):
@@ -143,6 +144,16 @@ def test_round_trip_preserves_nested_subclass():
     assert isinstance(decoded.item, Child)
 
 
+def test_round_trip_preserves_subclass_in_dict_field():
+    decoded = decode_value(
+        encode_value(
+            Container(item=Base(value1=1), by_name={"a": Child(value1=2, value2="x")})
+        ),
+        allow_all,
+    )
+    assert isinstance(decoded.by_name["a"], Child)
+
+
 def test_round_trip_in_containers():
     decoded = decode_value(
         encode_value({"a": [Child(value1=1, value2="x")]}), allow_all
@@ -166,6 +177,15 @@ def test_disallowed_type_falls_back_to_dict():
         f"{THIS_MODULE}.GenericModel[a]]",
         f"{THIS_MODULE}.Child[builtins.int]",  # not generic
         "builtins",
+        "builtins.list[builtins.int]",  # generic, but not a pydantic model
+        f"{THIS_MODULE}.DoesNotExist[builtins.int]",
+        f"{THIS_MODULE}.Child.__class__",  # dunder attributes are never followed
+        f"{THIS_MODULE}.GenericModel[{THIS_MODULE}.__builtins__]",
+        f"{THIS_MODULE}.GenericModel[sys.modules]",  # not a type
+        f"{THIS_MODULE}.Child()",  # not a name
+        f"{THIS_MODULE}.GenericModel[{THIS_MODULE}.Child][builtins.int]",
+        "",
+        "\x00",
     ],
 )
 def test_unresolvable_type_falls_back_to_dict(type_name: str):

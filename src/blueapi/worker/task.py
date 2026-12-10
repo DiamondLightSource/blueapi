@@ -7,6 +7,7 @@ from pydantic import Field, ValidationError
 
 from blueapi.core import BlueskyContext
 from blueapi.utils import BlueapiBaseModel
+from blueapi.utils.type_tagging import decode_value
 
 LOGGER = logging.getLogger(__name__)
 
@@ -63,6 +64,10 @@ class Task(BlueapiBaseModel):
     ) -> tuple[list[Any], Mapping[str, Any]]:
         """Prepare positional and keyword arguments for a plan invocation.
 
+        Rebuild any pydantic models the client tagged with their concrete type
+        (see blueapi.utils.type_tagging), so that the type is preserved even when
+        the plan is annotated with a TypeVar, Any or a base class.
+
         Bind the task's supplied arguments to the plan's signature, then validate
         them using the plan's Pydantic model. This also resolves injected device
         names to the corresponding devices in the context and applies parameter
@@ -82,8 +87,14 @@ class Task(BlueapiBaseModel):
         """
         plan = ctx.plans[self.name]
 
+        task_args = decode_value(list(self.args), ctx.is_allowed_model)
+        task_params = {
+            name: decode_value(value, ctx.is_allowed_model)
+            for name, value in self.params.items()
+        }
+
         sig = signature(plan.plan_function)
-        bound = sig.bind_partial(*self.args, **self.params)
+        bound = sig.bind_partial(*task_args, **task_params)
 
         validated = plan.model.model_validate(bound.arguments)
 

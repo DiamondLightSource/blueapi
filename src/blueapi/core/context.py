@@ -106,6 +106,10 @@ def qualified_generic_name(target: type) -> str:
     return f"{qualified_name(target)}{subscript}"
 
 
+def _root_package(module: str) -> str:
+    return module.split(".")[0]
+
+
 def is_bluesky_type(typ: Any) -> bool:
     return (
         typ in BLUESKY_PROTOCOLS
@@ -133,6 +137,9 @@ class BlueskyContext:
     devices: dict[str, BlueapiDevice] = field(default_factory=dict)
 
     _reference_cache: dict[type, type] = field(default_factory=dict)
+    # Top level packages that pydantic models sent as plan arguments may be
+    # rebuilt from, see blueapi.utils.type_tagging
+    model_packages: set[str] = field(default_factory=set)
     _warned_name_clash: bool = field(default=False, init=False, repr=False)
 
     def __post_init__(self, configuration: ApplicationConfig | None):
@@ -172,6 +179,29 @@ class BlueskyContext:
                 tiled_conf.authentication.token_url = configuration.oidc.token_endpoint
             self.tiled_conf = tiled_conf
 
+    def is_allowed_model(self, model: type) -> bool:
+        """
+        Check whether a pydantic model named by a client may be constructed when
+        preparing plan arguments.
+
+        Only models defined in packages that plans or devices are loaded from
+        are allowed, so a client cannot construct arbitrary types on the server.
+
+        Args:
+            model: The type named by the client
+
+        Returns:
+            bool: True if the model may be constructed
+        """
+        if not (isinstance(model, type) and issubclass(model, BaseModel)):
+            return False
+        # Settings models read environment variables and files when constructed
+        if (settings := sys.modules.get("pydantic_settings")) is not None and (
+            issubclass(model, settings.BaseSettings)
+        ):
+            return False
+        return _root_package(model.__module__) in self.model_packages
+
     def find_device(self, addr: str | list[str]) -> Device | None:
         """
         Find a device in this context, allows for recursive search.
@@ -198,6 +228,7 @@ class BlueskyContext:
 
         package_map = metadata.packages_distributions()
         packages = {src.module.split(".")[0] for src in config.sources}
+        self.model_packages.update(packages)
         for pkg in packages:
             if root_pkg := package_map.get(pkg):
                 version = metadata.version(root_pkg[0])
@@ -318,6 +349,7 @@ class BlueskyContext:
             **self._type_spec_for_function(plan),  # type: ignore
         )
         LOGGER.debug("Registering plan %s from %s", plan.__name__, plan.__module__)
+        self.model_packages.add(_root_package(plan.__module__))
         self.plans[plan.__name__] = Plan(
             name=plan.__name__,
             model=model,

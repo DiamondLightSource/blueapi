@@ -3,7 +3,7 @@ from enum import StrEnum
 from typing import TypeVar
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from blueapi.utils.type_tagging import (
     TYPE_KEY,
@@ -38,6 +38,16 @@ class Container(BaseModel):
 
 class GenericModel[T](BaseModel):
     value: T
+
+
+class WithComputed(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    value: int
+
+    @computed_field
+    @property
+    def doubled(self) -> int:
+        return self.value * 2
 
 
 class Aliased(BaseModel):
@@ -117,6 +127,7 @@ def test_encode_uses_aliases():
         GenericModel[Mode](value=Mode.B),
         GenericModel[Child](value=Child(value1=1, value2="x")),
         Aliased(someField=3),
+        WithComputed(value=2),
     ],
 )
 def test_round_trip_preserves_type(model: BaseModel):

@@ -300,6 +300,7 @@ def test_config_yaml_parsed(temp_yaml_config_file):
                 "metadata": {
                     "instrument": "p01",
                 },
+                "models": ["ophyd_async.core.TriggerInfo", "dodal.devices"],
                 "sources": [
                     {"kind": "deviceManager", "module": "dodal.adsim", "mock": True},
                     {"kind": "planFunctions", "module": "dodal.plans"},

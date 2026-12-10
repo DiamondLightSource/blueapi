@@ -196,6 +196,11 @@ worker:
         module: dodal.plans
       - kind: planFunctions
         module: dodal.plan_stubs.wrapped
+    # Pydantic models that clients may send to plans with their type preserved,
+    # either a module (allows all models in it and its submodules) or a single class
+    # models:
+    #   - dodal.devices.electron_analyser
+    #   - ophyd_async.core.TriggerInfo
   # -- Message bus configuration for returning status to GDA/forwarding documents downstream
   # Password may be in the form ${ENV_VAR} to be fetched from an environment variable e.g. mounted from a SealedSecret
   stomp:

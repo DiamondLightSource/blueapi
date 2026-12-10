@@ -966,6 +966,7 @@ def test_device_manager_environment_source(empty_context: BlueskyContext):
     dev_mod.devices = stm
     env = Mock(spec=EnvironmentConfig)
     env.metadata = None
+    env.models = []
     env.sources = [DeviceManagerSource(module="foo.bar", mock=True)]
     with patch("blueapi.core.context.import_module") as imp_mod:
         imp_mod.side_effect = lambda mod: dev_mod if mod == "foo.bar" else None
@@ -978,6 +979,7 @@ def test_non_device_manager_errors(empty_context: BlueskyContext):
     dev_mod.devices = "not-a-device-manager"
     env = Mock(spec=EnvironmentConfig)
     env.metadata = None
+    env.models = []
     env.sources = [DeviceManagerSource(module="foo.bar", mock=True)]
     with patch("blueapi.core.context.import_module") as imp_mod:
         imp_mod.side_effect = lambda mod: dev_mod if mod == "foo.bar" else None
@@ -1052,32 +1054,88 @@ def test_token_url_set_for_tiled(
     assert context.tiled_conf.authentication.token_url == oidc_config.token_endpoint  # type:ignore
 
 
-def test_models_from_config_source_packages_are_allowed(
-    empty_context: BlueskyContext,
-):
-    from dodal.devices.electron_analyser.vgscienta import VGScientaRegion
-
-    assert not empty_context.is_allowed_model(VGScientaRegion)
-    empty_context.with_config(
-        EnvironmentConfig(sources=[PlanSource(module="dodal.plans")])
-    )
-    assert empty_context.is_allowed_model(VGScientaRegion)
-
-
 class SomeModel(BaseModel):
     value: int
 
 
-def test_models_from_registered_plan_packages_are_allowed(
+def test_models_are_not_allowed_by_default(empty_context: BlueskyContext):
+    from ophyd_async.core import TriggerInfo
+
+    empty_context.with_config(
+        EnvironmentConfig(sources=[PlanSource(module="dodal.plans")])
+    )
+    empty_context.register_plan(has_no_params)
+
+    assert not empty_context.is_allowed_model(SomeModel)
+    assert not empty_context.is_allowed_model(TriggerInfo)
+
+
+def test_allowing_a_module_allows_models_in_submodules(
     empty_context: BlueskyContext,
 ):
+    from ophyd_async.core import TriggerInfo
+
+    # TriggerInfo is defined in ophyd_async.core._detector
+    empty_context.allow_models("ophyd_async.core")
+
+    assert empty_context.is_allowed_model(TriggerInfo)
+
+
+def test_allowing_a_module_does_not_allow_sibling_modules(
+    empty_context: BlueskyContext,
+):
+    from ophyd_async.core import TriggerInfo
+
+    empty_context.allow_models("ophyd_async.core._signal")
+    empty_context.allow_models("ophyd_async.core._device")
+
+    assert not empty_context.is_allowed_model(TriggerInfo)
+
+
+def test_allowing_a_class_allows_only_that_class(empty_context: BlueskyContext):
+    from ophyd_async.core import TriggerInfo
+
+    class SubTriggerInfo(TriggerInfo):
+        pass
+
+    empty_context.allow_models("ophyd_async.core.TriggerInfo")
+
+    assert empty_context.is_allowed_model(TriggerInfo)
+    assert not empty_context.is_allowed_model(SubTriggerInfo)
     assert not empty_context.is_allowed_model(SomeModel)
-    empty_context.register_plan(has_no_params)
+
+
+def test_models_can_be_allowed_from_config(empty_context: BlueskyContext):
+    from ophyd_async.core import TriggerInfo
+
+    empty_context.with_config(EnvironmentConfig(models=[__name__]))
+
     assert empty_context.is_allowed_model(SomeModel)
+    assert not empty_context.is_allowed_model(TriggerInfo)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"{__name__}.has_no_params",  # not a model
+        f"{__name__}.DoesNotExist",
+        "ophyd_async.core.SignalR",  # not a model
+    ],
+)
+def test_allowing_something_that_is_not_a_model_fails(
+    empty_context: BlueskyContext, path: str
+):
+    with pytest.raises(ValueError, match="neither a module nor a pydantic model"):
+        empty_context.allow_models(path)
+
+
+def test_allowing_a_missing_module_fails(empty_context: BlueskyContext):
+    with pytest.raises(ModuleNotFoundError):
+        empty_context.allow_models("not_a_real_package.models")
 
 
 def test_non_models_are_not_allowed(empty_context: BlueskyContext):
-    empty_context.register_plan(has_no_params)
+    empty_context.allow_models(__name__)
     assert not empty_context.is_allowed_model(SomeConfigurable)
     assert not empty_context.is_allowed_model(int)
     assert not empty_context.is_allowed_model("not a type")  # type: ignore[arg-type]
@@ -1086,10 +1144,10 @@ def test_non_models_are_not_allowed(empty_context: BlueskyContext):
 def test_settings_models_are_not_allowed(empty_context: BlueskyContext):
     from pydantic_settings import BaseSettings
 
-    empty_context.model_packages.add(BaseSettings.__module__.split(".")[0])
-    empty_context.model_packages.add(__name__.split(".")[0])
-
     class Settings(BaseSettings):
         pass
+
+    empty_context.allow_models(__name__)
+    empty_context.allow_models("pydantic_settings")
 
     assert not empty_context.is_allowed_model(Settings)

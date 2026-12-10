@@ -16,7 +16,7 @@ from observability_utils.tracing import (
     JsonObjectSpanExporter,
     asserting_span_exporter,
 )
-from ophyd_async.core import AsyncStatus
+from ophyd_async.core import AsyncStatus, TriggerInfo
 
 from blueapi.config import DeviceManagerSource, EnvironmentConfig, PlanSource
 from blueapi.core import BlueskyContext, EventStream
@@ -1186,65 +1186,74 @@ def plan_with_generic_model[T](val: T) -> MsgGenerator:
     yield from ()
 
 
+@pytest.fixture
+def allowed_models_context(context: BlueskyContext) -> BlueskyContext:
+    context.allow_models(__name__)
+    return context
+
+
 @pytest.mark.parametrize(
     "plan", [plan_with_model, plan_using_base_model, plan_with_generic_model]
 )
 def test_tagged_plan_args_are_converted_back_to_specialised_model(
-    context: BlueskyContext, plan: Callable[..., MsgGenerator]
+    allowed_models_context: BlueskyContext, plan: Callable[..., MsgGenerator]
 ) -> None:
-    context.register_plan(plan)
+    allowed_models_context.register_plan(plan)
     model = SpecialisedPlanArgs[str](value1=1, value2="test")
 
     task = Task(name=plan.__name__, params={"val": encode_value(model)})
-    _, kwargs = task.prepare_params(context)
+    _, kwargs = task.prepare_params(allowed_models_context)
 
     assert type(kwargs["val"]) is SpecialisedPlanArgs[str]
     assert kwargs["val"] == model
 
 
 def test_tagged_positional_plan_args_are_converted_back_to_specialised_model(
-    context: BlueskyContext,
+    allowed_models_context: BlueskyContext,
 ) -> None:
-    context.register_plan(plan_using_base_model)
+    allowed_models_context.register_plan(plan_using_base_model)
     model = SpecialisedPlanArgs[str](value1=1, value2="test")
 
     task = Task(name="plan_using_base_model", args=[encode_value(model)])
-    args, _ = task.prepare_params(context)
+    args, _ = task.prepare_params(allowed_models_context)
 
     assert type(args[0]) is SpecialisedPlanArgs[str]
 
 
 def test_untagged_plan_args_still_use_plan_annotations(
-    context: BlueskyContext,
+    allowed_models_context: BlueskyContext,
 ) -> None:
-    context.register_plan(plan_using_base_model)
-    context.register_plan(plan_with_generic_model)
+    allowed_models_context.register_plan(plan_using_base_model)
+    allowed_models_context.register_plan(plan_with_generic_model)
 
     base_task = Task(name="plan_using_base_model", params={"val": {"value1": 1}})
     generic_task = Task(name="plan_with_generic_model", params={"val": {"value1": 1}})
 
-    assert base_task.prepare_params(context)[1] == {"val": GenericPlanArgs(value1=1)}
-    assert generic_task.prepare_params(context)[1] == {"val": {"value1": 1}}
+    assert base_task.prepare_params(allowed_models_context)[1] == {
+        "val": GenericPlanArgs(value1=1)
+    }
+    assert generic_task.prepare_params(allowed_models_context)[1] == {
+        "val": {"value1": 1}
+    }
 
 
 def test_tagged_model_must_still_match_plan_annotation(
-    context: BlueskyContext,
+    allowed_models_context: BlueskyContext,
 ) -> None:
-    context.register_plan(plan_using_base_model)
+    allowed_models_context.register_plan(plan_using_base_model)
     task = Task(
         name="plan_using_base_model",
         params={"val": encode_value(ModelReturn(foo=1, bar=[]))},
     )
 
     with pytest.raises(TaskParameterError):
-        task.prepare_params(context)
+        task.prepare_params(allowed_models_context)
 
 
-def test_tagged_model_from_disallowed_package_is_not_rebuilt(
+def test_tagged_model_that_is_not_allowed_is_not_rebuilt(
     context: BlueskyContext,
 ) -> None:
     context.register_plan(plan_with_generic_model)
-    context.model_packages.discard(plan_with_generic_model.__module__.split(".")[0])
     model = SpecialisedPlanArgs[str](value1=1, value2="test")
 
     task = Task(name="plan_with_generic_model", params={"val": encode_value(model)})
@@ -1264,16 +1273,35 @@ class ModelDevice(Movable[GenericPlanArgs]):
         return AsyncStatus(set_value())
 
 
-def test_generic_set_plan_passes_model_to_device(context: BlueskyContext) -> None:
+def test_generic_set_plan_passes_model_to_device(
+    allowed_models_context: BlueskyContext,
+) -> None:
     device = ModelDevice()
-    context.register_device(device)
+    allowed_models_context.register_device(device)
     model = SpecialisedPlanArgs[str](value1=1, value2="test")
 
     task = Task(
         name="set_absolute",
         params={"movable": "model_device", "value": encode_value(model)},
     )
-    task.do_task(context)
+    task.do_task(allowed_models_context)
 
     assert type(device.value) is SpecialisedPlanArgs[str]
     assert device.value == model
+
+
+def plan_with_any(val: Any) -> MsgGenerator:
+    yield from ()
+
+
+def test_tagged_models_from_allowed_third_party_module_are_rebuilt(
+    context: BlueskyContext,
+) -> None:
+    context.allow_models("ophyd_async.core")
+    context.register_plan(plan_with_any)
+    trigger_info = TriggerInfo(number_of_events=3, livetime=0.1)
+
+    task = Task(name="plan_with_any", params={"val": encode_value(trigger_info)})
+    _, kwargs = task.prepare_params(context)
+
+    assert kwargs["val"] == trigger_info

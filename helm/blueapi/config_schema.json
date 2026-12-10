@@ -139,6 +139,15 @@
                         }
                     ],
                     "default": null
+                },
+                "models": {
+                    "default": [],
+                    "description": "Pydantic models that clients may send as plan arguments with their concrete type preserved. Each entry is either a module, allowing all models defined in it and its submodules (e.g. 'ophyd_async.core'), or a single model class (e.g. 'ophyd_async.core.TriggerInfo').",
+                    "items": {
+                        "type": "string"
+                    },
+                    "title": "Models",
+                    "type": "array"
                 }
             },
             "title": "EnvironmentConfig",

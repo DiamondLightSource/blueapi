@@ -8,6 +8,7 @@ import pytest
 import requests
 import responses
 from packaging.version import Version
+from pydantic import BaseModel
 from pydantic_core import PydanticSerializationError
 from responses import DELETE, GET, PUT, matchers
 from websockets import Headers, InvalidStatus, Response
@@ -112,6 +113,52 @@ def test_create_task_serialization():
             "params": {"devices": ["foo"]},
         },
     )
+
+
+class _Region(BaseModel):
+    energy: float
+
+
+def test_create_task_serialization_preserves_model_types():
+    rest = Mock(spec=BlueapiRestClient)
+    request = TaskRequest(
+        name="demo",
+        instrument_session="cm12345-1",
+        args=[_Region(energy=1.0)],
+        params={"regions": [_Region(energy=2.0)]},
+    )
+
+    BlueapiRestClient.create_task(rest, request)
+
+    region_type = f"{__name__}._Region"
+    assert rest._request_v1.call_args.kwargs["data"] == {
+        "name": "demo",
+        "instrument_session": "cm12345-1",
+        "args": [{"__type__": region_type, "energy": 1.0}],
+        "params": {"regions": [{"__type__": region_type, "energy": 2.0}]},
+    }
+
+
+@patch("blueapi.client.rest.connect")
+def test_run_blocking_preserves_model_types(
+    mock_connect: Mock, rest: BlueapiRestClient
+):
+    ws = mock_connect.return_value.__enter__.return_value
+    ws.__iter__.return_value = iter(
+        ['{"kind": "update", "data": {"name": "start", "doc":{}, "task_id":"t_uid"}}']
+    )
+    request = TaskRequest(
+        name="demo",
+        instrument_session="cm12345-1",
+        params={"region": _Region(energy=1.0)},
+    )
+
+    next(iter(rest.run_blocking(request)))
+
+    sent = json.loads(ws.send.call_args.args[0])
+    assert sent["task"]["params"] == {
+        "region": {"__type__": f"{__name__}._Region", "energy": 1.0}
+    }
 
 
 def test_create_task_serialization_error():

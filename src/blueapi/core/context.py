@@ -202,7 +202,7 @@ class BlueskyContext:
             module_name, _, class_name = path.rpartition(".")
             try:
                 model = getattr(import_module(module_name), class_name, None)
-            except (ModuleNotFoundError, ValueError):
+            except ValueError:  # path has no parent module, e.g. "missing"
                 model = None
             if not is_model_type(model):
                 raise ValueError(

@@ -1137,6 +1137,7 @@ def test_models_can_be_allowed_from_config(empty_context: BlueskyContext):
         f"{__name__}.has_no_params",  # not a model
         f"{__name__}.DoesNotExist",
         "ophyd_async.core.SignalR",  # not a model
+        "not_a_real_module",  # no parent module to look a class up in
     ],
 )
 def test_allowing_something_that_is_not_a_model_fails(

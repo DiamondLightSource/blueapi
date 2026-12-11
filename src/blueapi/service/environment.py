@@ -1,6 +1,7 @@
 import importlib.metadata
 import tomllib
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 from git import Repo
 
@@ -16,6 +17,15 @@ def _get_project_name_from_pyproject(path: Path) -> str:
             toml_data = tomllib.load(file)
         return toml_data.get("project", {}).get("name", "")
     return ""
+
+
+def _strip_credentials(url: str) -> str:
+    """Remove any user:token@ userinfo from a remote URL."""
+    parts = urlsplit(url)
+    if "@" in parts.netloc:
+        netloc = parts.netloc.rsplit("@", 1)[1]
+        return urlunsplit(parts._replace(netloc=netloc))
+    return url
 
 
 def _fetch_installed_packages_details() -> list[PackageInfo]:
@@ -59,7 +69,7 @@ def get_python_environment(
             is_dirty = repo.is_dirty()
 
             version = (
-                f"{repo.remotes[0].url} @{branch}"
+                f"{_strip_credentials(repo.remotes[0].url)} @{branch}"
                 if repo.remotes
                 else f"UNKNOWN REMOTE @{branch}"
             )

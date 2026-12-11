@@ -1038,6 +1038,19 @@ def test_get_python_environment(
     assert response.json() == packages.model_dump()
 
 
+def test_get_python_environment_without_authentication(
+    mock_runner: Mock,
+    mock_authn_server,
+    client_with_auth: TestClient,
+):
+    mock_runner.run.return_value = PythonEnvironmentResponse()
+    del client_with_auth.headers["Authorization"]
+    response = client_with_auth.get("/api/v1/python_environment")
+    assert response.status_code == status.HTTP_200_OK
+    response = client_with_auth.get("/api/v1/plans")
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+
 def test_health_probe(client: TestClient):
     response = client.get("/healthz")
 

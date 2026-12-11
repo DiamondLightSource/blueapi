@@ -472,6 +472,29 @@ def test_register_device_can_register_only_top_level_device(
     }
 
 
+def test_registering_child_and_parent_device_together_registers_one_set_of_devices(
+    empty_context: BlueskyContext,
+):
+    stage = Stage(name="stage")
+    load_device_managers_helper(
+        empty_context,
+        mod_a=StaticDeviceManager(devices={"stage": stage.x, "x": stage}),
+    )
+
+    assert (
+        empty_context.devices["stage-x"].parent is empty_context.devices["stage"]
+    )  # still a top-level device
+    assert empty_context.devices.keys() == {
+        "stage",
+        "stage-x",
+        "stage-y",
+        "stage-x-position",
+        "stage-x-velocity",
+        "stage-y-position",
+        "stage-y-velocity",
+    }
+
+
 def test_name_collision_with_register_device(
     empty_context: BlueskyContext, caplog: LogCaptureFixture
 ):

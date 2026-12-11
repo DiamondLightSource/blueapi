@@ -390,7 +390,7 @@ class BlueskyContext:
             parent_registered = self.devices.get(parent.name) is parent
             for attr, device in parent.device.children():
                 if not device.name:
-                    continue
+                    continue  # unnamed children are skipped and not registered
                 child = (
                     self._add_device(device.name, device) if parent_registered else None
                 )  # only register child device if its parent has been registered

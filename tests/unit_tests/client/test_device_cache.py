@@ -35,6 +35,36 @@ def test_device_cache_repr(client):
     assert repr(client.devices) == "DeviceCache(2 devices)"
 
 
+def test_bracket_access_with_same_named_child():
+    readback = DeviceModel(name="my_axis", protocols=[])
+    axis = DeviceModel(
+        name="my_axis", protocols=[], children={"user_readback": readback}
+    )
+    rest = Mock()
+    rest.get_devices.return_value = DeviceResponse(devices=[axis])
+    cache = DeviceCache(rest)
+
+    assert cache["my_axis"] is cache.my_axis
+    assert cache["my_axis.user_readback"] is cache.my_axis.user_readback
+
+
+def test_child_devices_has_parent():
+    cache = MagicMock()
+    model = Mock()
+    model.name = "stage"
+    parent = DeviceRef(name="stage", cache=cache, model=Mock())
+    child = DeviceRef(name="stage-x", cache=cache, model=Mock(), parent=parent)
+    assert child.parent is parent
+
+
+def test_parent_devices_has_no_parent():
+    cache = MagicMock()
+    model = Mock()
+    model.name = "stage"
+    parent = DeviceRef(name="stage", cache=cache, model=Mock(), parent=None)
+    assert parent.parent is None
+
+
 def test_device_repr():
     cache = Mock()
     model = Mock()

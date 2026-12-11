@@ -207,9 +207,11 @@ def get_plan(name: str) -> PlanModel:
 
 
 def get_devices() -> list[DeviceModel]:
-    """Get all available devices in the BlueskyContext"""
+    """Get all available root devices from BlueskyContext"""
     return [
-        DeviceModel.from_device(entry.device) for entry in context().devices.values()
+        DeviceModel.from_entry(entry)
+        for entry in context().devices.values()
+        if entry.parent is None
     ]
 
 

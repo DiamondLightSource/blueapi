@@ -25,6 +25,7 @@ from blueapi.client.plan_cache import Plan, PlanFailedError
 from blueapi.client.rest import (
     BlueskyRemoteControlError,
     BlueskyRequestError,
+    NotFoundError,
     ServiceUnavailableError,
 )
 from blueapi.client.session import SessionManager
@@ -36,7 +37,6 @@ from blueapi.service.model import (
     EnvironmentResponse,
     PlanModel,
     PlanResponse,
-    ProtocolInfo,
     TaskRequest,
     TaskResponse,
     WorkerTask,
@@ -121,15 +121,46 @@ def test_get_nonexistent_device(
 
 
 def test_get_child_device(mock_rest: Mock, client: BlueapiClient):
-    mock_rest.get_device.side_effect = lambda name: (
-        DeviceModel(name="foo.x", protocols=[ProtocolInfo(name="One")])
-        if name == "foo.x"
-        else None
+    mock_rest.get_devices.return_value = DeviceResponse(
+        devices=[
+            DeviceModel(
+                name="stage",
+                protocols=[],
+                children={"x": DeviceModel(name="stage-x", protocols=[])},
+            ),
+        ]
     )
-    foo = client.devices.foo
-    assert foo.model.name == "foo"
-    x = client.devices.foo.x
-    assert x.model.name == "foo.x"
+    stage = client.devices.stage
+    assert stage.model.name == "stage"
+    x = client.devices.stage.x
+    assert x.model.name == "stage-x"
+    assert x.parent is stage
+
+
+def test_child_not_in_tree_is_fetched_from_server(
+    mock_rest: Mock, client: BlueapiClient
+):
+    mock_rest.get_devices.return_value = DeviceResponse(
+        devices=[
+            DeviceModel(
+                name="motor",
+                protocols=[],
+                children={"velocity": DeviceModel(name="motor-velocity", protocols=[])},
+            ),
+        ]
+    )
+
+    def get_device(name: str):
+        if name == "motor.user_readback":
+            return DeviceModel(name="motor", protocols=[])
+        raise NotFoundError(404, "<response [404]>")
+
+    mock_rest.get_device.side_effect = get_device
+    motor = client.devices.motor
+    readback = client.devices.motor.user_readback
+    assert readback.model.name == "motor"
+    mock_rest.get_device.assert_called_once_with("motor.user_readback")
+    assert client.devices.motor is motor
 
 
 def test_state_property(client: BlueapiClient):

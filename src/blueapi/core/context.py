@@ -181,7 +181,7 @@ class BlueskyContext:
         """
         Allow pydantic models and dataclasses to be sent as plan arguments with their
         type preserved, rather than being converted to the type the plan is
-        annotated with.
+        annotated with as this won't wont if it is generic or abstract.
 
         Args:
             path: Either a module, allowing all models defined in it or its

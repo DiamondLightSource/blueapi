@@ -18,7 +18,7 @@ from websockets.sync.client import connect
 
 from blueapi import __version__
 from blueapi.client.protocols import ClientObjectRef
-from blueapi.client.session import JWTAuth, TokenSource
+from blueapi.client.session import ImpersonationTokenSource, JWTAuth, TokenSource
 from blueapi.config import RestConfig
 from blueapi.core.bluesky_types import DataEvent
 from blueapi.service.model import (
@@ -203,15 +203,18 @@ def _response_json(response: requests.Response) -> Any:
 class BlueapiRestClient:
     _config: RestConfig
     token_source: TokenSource | None
+    impersonation_token_source: ImpersonationTokenSource | None
     _pool: requests.Session
 
     def __init__(
         self,
         config: RestConfig | None = None,
         token_source: TokenSource | None = None,
+        impersonation_token_source: ImpersonationTokenSource | None = None,
     ) -> None:
         self._config = config or RestConfig()
         self.token_source = token_source
+        self.impersonation_token_source = impersonation_token_source
         self._pool = requests.Session()
 
     def get_plans(self) -> PlanResponse:
@@ -356,14 +359,11 @@ class BlueapiRestClient:
 
     _request_v1 = partialmethod(_request_and_deserialize, base_api="/api/v1")
 
-    def run_blocking(
-        self, req: TaskRequest
-    ) -> Iterable[DataEvent | WorkerEvent | ProgressEvent]:
+    def _run_blocking(self, req: TaskRequest, token: str | None = None):
         url = self._config.ws_address.unicode_string().rstrip("/") + "/api/v2/run_plan"
         headers = get_context_propagator()
-        if self.token_source:
-            auth = self.token_source.get_valid_access_token()
-            headers["Authorization"] = f"Bearer {auth}"
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         try:
             with connect(
                 url,
@@ -401,6 +401,30 @@ class BlueapiRestClient:
                     raise BlueskyRemoteControlError() from istat
         except ConnectionRefusedError as cre:
             raise ServiceUnavailableError() from cre
+
+    def run_blocking(
+        self, req: TaskRequest
+    ) -> Iterable[DataEvent | WorkerEvent | ProgressEvent]:
+        token = (
+            self.token_source.get_valid_access_token() if self.token_source else None
+        )
+        return self._run_blocking(req, token)
+
+    def run_blocking_on_behalf_of(
+        self, req: TaskRequest, impersonated_user: str
+    ) -> Iterable[DataEvent | WorkerEvent | ProgressEvent]:
+        if not self.impersonation_token_source:
+            raise ValueError(
+                "No impersonation token source instantiated, cannot run a task on "
+                + "behalf of another user"
+            )
+        token = self.impersonation_token_source.get_valid_access_token_for(
+            impersonated_user
+        )
+        if not token:
+            raise ValueError(f"Failed to get token for user {impersonated_user}.")
+
+        return self._run_blocking(req, token)
 
 
 # https://github.com/DiamondLightSource/blueapi/issues/1256 - remove before 2.0

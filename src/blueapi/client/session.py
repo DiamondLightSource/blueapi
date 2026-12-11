@@ -89,6 +89,10 @@ class TokenSource(Protocol):
     def get_valid_access_token(self) -> str: ...
 
 
+class ImpersonationTokenSource(Protocol):
+    def get_valid_access_token_for(self, fedid: str) -> str: ...
+
+
 class SessionManager(TokenSource):
     def __init__(self, server_config: OIDCConfig, cache_manager: CacheManager) -> None:
         self._server_config = server_config

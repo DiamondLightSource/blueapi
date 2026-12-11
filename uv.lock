@@ -403,6 +403,7 @@ source = { editable = "." }
 dependencies = [
     { name = "bluesky", extra = ["plotting"] },
     { name = "bluesky-stomp" },
+    { name = "bluesky-tiled-plugins" },
     { name = "click" },
     { name = "event-model" },
     { name = "gitpython" },
@@ -486,6 +487,7 @@ requires-dist = [
     { name = "aiohttp", marker = "extra == 'server'", specifier = ">=3.13.5" },
     { name = "bluesky", extras = ["plotting"], specifier = ">=1.16.0" },
     { name = "bluesky-stomp", specifier = ">=0.1.6" },
+    { name = "bluesky-tiled-plugins", specifier = ">=2.0.11" },
     { name = "bluesky-tiled-plugins", marker = "extra == 'server'", specifier = "==2.0.11" },
     { name = "click", specifier = ">=8.2.0" },
     { name = "dls-dodal", marker = "extra == 'demo'", specifier = ">=3.0.2" },

@@ -20,9 +20,9 @@ def _get_project_name_from_pyproject(path: Path) -> str:
 
 
 def _strip_credentials(url: str) -> str:
-    """Remove any user:token@ userinfo from an http(s) remote URL."""
+    """Remove any user:token@ userinfo from a remote URL."""
     parts = urlsplit(url)
-    if parts.scheme in ("http", "https") and "@" in parts.netloc:
+    if "@" in parts.netloc:
         netloc = parts.netloc.rsplit("@", 1)[1]
         return urlunsplit(parts._replace(netloc=netloc))
     return url

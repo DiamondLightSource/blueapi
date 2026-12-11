@@ -9,6 +9,7 @@ from blueapi.config import ScratchConfig, ScratchRepository
 from blueapi.service.environment import (
     _fetch_installed_packages_details,
     _get_project_name_from_pyproject,
+    _strip_credentials,
     get_python_environment,
 )
 from blueapi.service.model import PackageInfo, SourceInfo
@@ -185,6 +186,18 @@ def test_get_python_env_strips_credentials_from_remote(
     assert version == "https://github.com/org/repo.git @main"
     assert "user" not in version
     assert "token" not in version
+
+
+@pytest.mark.parametrize(
+    "url,expected",
+    [
+        ("ftp://user:token@host/repo.git", "ftp://host/repo.git"),
+        ("ftps://user:token@host/repo.git", "ftps://host/repo.git"),
+        ("https://github.com/org/repo.git", "https://github.com/org/repo.git"),
+    ],
+)
+def test_strip_credentials_any_scheme(url: str, expected: str):
+    assert _strip_credentials(url) == expected
 
 
 @patch("blueapi.service.environment.importlib.metadata.distributions")

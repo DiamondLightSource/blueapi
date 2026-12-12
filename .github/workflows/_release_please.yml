@@ -18,6 +18,8 @@ jobs:
         with:
           client-id: ${{ secrets.release_please_client_id }} # dls-release-please[bot]
           private-key: ${{ secrets.release_please_token }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
 
       - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
         with:

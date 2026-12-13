@@ -10,12 +10,10 @@ import pytest
 from bluesky.protocols import Stoppable
 from bluesky.utils import MsgGenerator
 from bluesky_stomp.messaging import StompClient
-from fastapi import status
 from ophyd_async.epics.motor import Motor
 from pydantic import HttpUrl, SecretStr
 from pytest_httpx import HTTPXMock
 from stomp.connect import StompConnection11 as Connection
-from tiled.client.utils import ClientError
 
 from blueapi.config import (
     ApplicationConfig,
@@ -384,9 +382,9 @@ def test_get_task_by_id(
 
     if tiled_enabled:
         expected_access_tag = {
-            "proposal": "cm12345",
-            "visit": 1,
-            "beamline": "ixx",
+            "instrument": "ixx",
+            "session": "cm12345-1",
+            "kind": "raw",
         }
         expected_metadata["tiled_access_tags"] = [json.dumps(expected_access_tag)]
 
@@ -493,50 +491,11 @@ def _existing_task(instrument_session: str = FAKE_INSTRUMENT_SESSION) -> Trackab
     )
 
 
-def _missing_session_path(key: str):
-    """__getitem__ for a client whose beamline/proposal/visit path doesn't exist."""
-    if "/" in key:
-        raise KeyError(key)
-    return MagicMock()
-
-
 @patch("blueapi.service.interface.TiledWriter")
 @patch("blueapi.service.interface.from_uri")
 @patch("blueapi.service.interface.context")
 @patch("blueapi.service.interface.worker")
-def test_begin_task_creates_tiled_containers(worker, context, from_uri, writer):
-    context().tiled_conf = TiledConfig()
-    context().run_engine.md = {"instrument": "p46"}
-    worker().get_task_by_id.return_value = _existing_task()
-    root_client = from_uri()
-    root_client.__getitem__.side_effect = _missing_session_path
-    proposal_client = root_client.create_container.return_value
-    session_client = proposal_client.create_container.return_value
-    final_client = session_client.create_container.return_value
-
-    interface.begin_task(WorkerTask(task_id="foo_bar"))
-
-    root_client.create_container.assert_called_once_with(
-        key="p46", access_tags=[json.dumps({"beamline": "p46"})]
-    )
-    proposal_client.create_container.assert_called_once_with(
-        key="cm12345",
-        access_tags=[json.dumps({"beamline": "p46", "proposal": "cm12345"})],
-    )
-    session_client.create_container.assert_called_once_with(
-        key="cm12345-1",
-        access_tags=[
-            json.dumps({"proposal": "cm12345", "visit": 1, "beamline": "p46"})
-        ],
-    )
-    writer.assert_called_once_with(final_client, batch_size=1)
-
-
-@patch("blueapi.service.interface.TiledWriter")
-@patch("blueapi.service.interface.from_uri")
-@patch("blueapi.service.interface.context")
-@patch("blueapi.service.interface.worker")
-def test_begin_task_finds_existing_session_in_one_lookup(
+def test_begin_task_writes_under_the_sessions_raw_folder(
     worker, context, from_uri, writer
 ):
     context().tiled_conf = TiledConfig()
@@ -546,9 +505,23 @@ def test_begin_task_finds_existing_session_in_one_lookup(
 
     interface.begin_task(WorkerTask(task_id="foo_bar"))
 
-    root_client.__getitem__.assert_called_once_with("p46/cm12345/cm12345-1")
+    root_client.__getitem__.assert_called_once_with("p46/cm12345-1/raw")
     root_client.create_container.assert_not_called()
     writer.assert_called_once_with(root_client.__getitem__.return_value, batch_size=1)
+
+
+@patch("blueapi.service.interface.from_uri")
+@patch("blueapi.service.interface.context")
+@patch("blueapi.service.interface.worker")
+def test_begin_task_raises_when_the_raw_folder_is_missing(worker, context, from_uri):
+    context().tiled_conf = TiledConfig()
+    context().run_engine.md = {"instrument": "p46"}
+    worker().get_task_by_id.return_value = _existing_task()
+    from_uri().__getitem__.side_effect = KeyError("p46/cm12345-1/raw")
+
+    with pytest.raises(interface.TiledFolderMissingError, match="p46/cm12345-1/raw"):
+        interface.begin_task(WorkerTask(task_id="foo_bar"))
+    from_uri().create_container.assert_not_called()
 
 
 @patch("blueapi.service.interface.from_uri")
@@ -562,33 +535,6 @@ def test_begin_task_raises_for_invalid_instrument_session(worker, context, from_
     )
 
     with pytest.raises(ValueError, match="Unable to extract proposal and visit"):
-        interface.begin_task(WorkerTask(task_id="foo_bar"))
-
-
-@pytest.mark.parametrize(
-    "status_code,expect_raises",
-    [(status.HTTP_409_CONFLICT, False), (status.HTTP_500_INTERNAL_SERVER_ERROR, True)],
-)
-@patch("blueapi.service.interface.TiledWriter")
-@patch("blueapi.service.interface.from_uri")
-@patch("blueapi.service.interface.context")
-@patch("blueapi.service.interface.worker")
-def test_begin_task_handles_tiled_container_create_errors(
-    worker, context, from_uri, writer, status_code, expect_raises
-):
-    context().tiled_conf = TiledConfig()
-    context().run_engine.md = {"instrument": "p46"}
-    worker().get_task_by_id.return_value = _existing_task()
-    tiled_client = from_uri()
-    tiled_client.__getitem__.side_effect = _missing_session_path
-    tiled_client.create_container.side_effect = ClientError(
-        "error", request=MagicMock(), response=MagicMock(status_code=status_code)
-    )
-
-    if expect_raises:
-        with pytest.raises(ClientError):
-            interface.begin_task(WorkerTask(task_id="foo_bar"))
-    else:
         interface.begin_task(WorkerTask(task_id="foo_bar"))
 
 

@@ -8,27 +8,27 @@ from blueapi.utils.serialization import access_blob
     [
         (
             "cm12345-1",
-            {"proposal": "cm12345", "visit": 1, "beamline": "ixx"},
+            {"instrument": "ixx", "session": "cm12345-1", "kind": "raw"},
         ),
         (
             "cm12345-111",
-            {"proposal": "cm12345", "visit": 111, "beamline": "ixx"},
+            {"instrument": "ixx", "session": "cm12345-111", "kind": "raw"},
         ),
         (
             "cv12345-1",
-            {"proposal": "cv12345", "visit": 1, "beamline": "ixx"},
+            {"instrument": "ixx", "session": "cv12345-1", "kind": "raw"},
         ),
         (
             "cm12345678-1",
-            {"proposal": "cm12345678", "visit": 1, "beamline": "ixx"},
+            {"instrument": "ixx", "session": "cm12345678-1", "kind": "raw"},
         ),
         (
             "cm12345678-111",
-            {"proposal": "cm12345678", "visit": 111, "beamline": "ixx"},
+            {"instrument": "ixx", "session": "cm12345678-111", "kind": "raw"},
         ),
         (
             "cv12345678-111",
-            {"proposal": "cv12345678", "visit": 111, "beamline": "ixx"},
+            {"instrument": "ixx", "session": "cv12345678-111", "kind": "raw"},
         ),
     ],
 )

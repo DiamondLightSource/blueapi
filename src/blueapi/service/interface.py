@@ -9,9 +9,7 @@ from typing import Any
 from bluesky_stomp.messaging import StompClient
 from bluesky_stomp.models import Broker, DestinationBase, MessageTopic
 from bluesky_tiled_plugins import TiledWriter
-from fastapi import status
 from tiled.client import from_uri
-from tiled.client.utils import ClientError
 
 from blueapi.config import ApplicationConfig, OIDCConfig, ServiceAccount, StompConfig
 from blueapi.core.bluesky_types import DataEvent
@@ -138,36 +136,26 @@ def service_account_tiled_client():
     )
 
 
-def _tiled_session_container(tiled_client, instrument: str, instrument_session: str):
-    """The beamline/proposal/visit container runs are written under.
+class TiledFolderMissingError(RuntimeError):
+    """The session's raw folder isn't in tiled."""
 
-    It almost always exists already, so it is looked up in one request; only the
-    first task for a visit walks the levels and creates what is missing.
+
+def _tiled_session_container(tiled_client, instrument: str, instrument_session: str):
+    """The <instrument>/<instrument session>/raw folder runs are written under.
+
+    tiled makes the instrument, session, raw and processed folders of every
+    session beforehand (dls-tiled hydrate and sync-sessions), so blueapi only
+    looks it up; its service account may only write under raw.
     """
-    session_blob = access_blob(instrument_session, instrument)
-    proposal = session_blob["proposal"]
+    access_blob(instrument_session, instrument)  # raises for a bad session
+    path = f"{instrument}/{instrument_session}/raw"
     try:
-        return tiled_client[f"{instrument}/{proposal}/{instrument_session}"]
-    except KeyError:
-        pass
-    # Each level's access blob is the prefix of the full (beamline, proposal,
-    # visit) one, matching the beamline/proposal/session tiers the tiled access
-    # policy expects a container to be tagged with.
-    level_access_blobs = {
-        instrument: {"beamline": instrument},
-        proposal: {"beamline": instrument, "proposal": proposal},
-        instrument_session: session_blob,
-    }
-    for key, blob in level_access_blobs.items():
-        try:
-            tiled_client = tiled_client.create_container(
-                key=key, access_tags=[json.dumps(blob)]
-            )
-        except ClientError as e:
-            if e.response.status_code != status.HTTP_409_CONFLICT:
-                raise
-            tiled_client = tiled_client[key]  # created already, e.g. by another task
-    return tiled_client
+        return tiled_client[path]
+    except KeyError as e:
+        raise TiledFolderMissingError(
+            f"Tiled has no folder {path!r} to write to; it is made for every "
+            "instrument session by dls-tiled (hydrate/sync-sessions)"
+        ) from e
 
 
 def teardown() -> None:

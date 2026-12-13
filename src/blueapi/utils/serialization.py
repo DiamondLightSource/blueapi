@@ -29,15 +29,12 @@ def serialize(obj: Any) -> Any:
 
 
 def access_blob(instrument_session: str, beamline: str) -> dict[str, Any]:
-    if (match := utils.INSTRUMENT_SESSION_RE.match(instrument_session)) is None:
+    """The access tag asking tiled to tag a node as raw data of this session
+    on this instrument (see dls_tiled.tags): the runs blueapi writes go under
+    <instrument>/<instrument session>/raw."""
+    if utils.INSTRUMENT_SESSION_RE.match(instrument_session) is None:
         raise ValueError(
             "Unable to extract proposal and visit from "
             f"instrument session {instrument_session}"
         )
-    return {
-        # The full proposal code (e.g. "cm12345"), not just its number - the
-        # tiled access policy strips the letters itself where it needs them.
-        "proposal": match["proposal"],
-        "visit": int(match["visit"]),
-        "beamline": beamline,
-    }
+    return {"instrument": beamline, "session": instrument_session, "kind": "raw"}

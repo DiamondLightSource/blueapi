@@ -253,12 +253,24 @@ def create_clients() -> None:
         root_url="http://localhost:4181",
     )
     create_beamline_service_account_client(client_id="tiled-writer")
+    grant_realm_role("tiled-writer", "instrument")
 
     # A system-test service account for the admin user plus each of USERS.
     for fedid in ("admin", *USERS):
         create_user_service_account_client(
             client_id=f"system-test-blueapi-{fedid}", fedid=fedid
         )
+
+
+def grant_realm_role(client_id: str, role: str) -> None:
+    """Give a client's service account a realm role, e.g. "instrument", which
+    makes tiled's DLS policy treat it as that instrument's writer."""
+    if not any(r["name"] == role for r in admin.roles.get()):
+        admin.roles.post({"name": role})
+    (client,) = admin.clients.get(clientId=client_id)
+    account = admin.clients(client["id"])("service-account-user").get()
+    admin.users(account["id"])("role-mappings").realm.post([admin.roles(role).get()])
+    print(f">> Gave {client_id} the {role} role")
 
 
 def configure_numtracker():

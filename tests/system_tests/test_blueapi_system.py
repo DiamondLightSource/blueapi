@@ -357,7 +357,7 @@ def test_task_metadata_propagated(
         "user": User.alice,
         "instrument_session": VALID_INSTRUMENT_SESSION[User.alice],
         "tiled_access_tags": [
-            '{"proposal": "cm12345", "visit": 1, "beamline": "adsim"}',
+            '{"instrument": "adsim", "session": "cm12345-1", "kind": "raw"}',
         ],
         "blueapi_task_id": response.task_id,
     }
@@ -627,12 +627,10 @@ def test_plan_runs(
     assert stream_resource["run_start"] == start_doc["uid"]
     assert stream_resource["uri"] == f"file://localhost/tmp/adsim-{scan_id}-det.h5"
 
-    match = INSTRUMENT_SESSION_RE.match(start_doc["instrument_session"])
-    assert match
-    proposal = match["proposal"]
+    assert INSTRUMENT_SESSION_RE.match(start_doc["instrument_session"])
     tiled_url = (
         "http://localhost:8407/api/v1/metadata/"
-        f"{start_doc['instrument']}/{proposal}/{start_doc['instrument_session']}/"
+        f"{start_doc['instrument']}/{start_doc['instrument_session']}/raw/"
         f"{start_doc['uid']}"
     )
     response = requests.get(

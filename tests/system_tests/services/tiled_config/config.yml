@@ -16,12 +16,15 @@ trees:
     tree: catalog
     args:
       uri: "sqlite:////storage/catalog.db"
-      writable_storage: "sqlite:////storage/catalog.db"
-      init_if_not_exists: true
+      # tables in their own file: sharing the catalog's gives "disk I/O error"
+      writable_storage: "sqlite:////storage/tables.db"
+      # tiled >= 0.2.24 registers external files only from here; blueapi
+      # writes to numtracker's data_session_directory, /tmp
+      readable_storage: ["/tmp"]
 
 access_control:
-  access_policy: "dls_tiled.policy:DiamondOpenPolicyAgentAuthorizationPolicy"
+  # Grants from tiled's catalog (written by tiled-setup); OPA decides creates
+  access_policy: "dls_tiled.policy:DiamondAccessPolicy"
   args:
     authorization_provider: "http://localhost:8181/v1/data/diamond/policy/"
     token_audience: account
-    empty_access_blob_public: true

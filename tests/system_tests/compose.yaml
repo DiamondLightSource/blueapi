@@ -66,17 +66,38 @@ services:
     security_opt:
       - label=disable
 
+  # Grants and instrument session folders, made before tiled starts
+  # dls-tiled with dls_tiled.policy:DiamondAccessPolicy; until it is released,
+  # built from the commit that adds it (or DLS_TILED_IMAGE, an existing image)
+  tiled-setup:
+    image: ${DLS_TILED_IMAGE:-dls-tiled:system-test}
+    build:
+      context: https://github.com/DiamondLightSource/dls-tiled.git#f7cb536381cf0ae22bfd4f7093372399a2232317
+      target: runtime
+      args:
+        BUILDKIT_CONTEXT_KEEP_GIT_DIR: 1  # setuptools-scm needs .git
+    volumes:
+      - tiled-storage:/storage
+      - ./services/opa_config/opa_data:/mnt/opa_data:ro
+      - ./services/tiled_setup.py:/tiled_setup.py:ro
+    entrypoint: ["python", "/tiled_setup.py"]
+    security_opt:
+      - label=disable
+
   tiled:
-    image: ghcr.io/diamondlightsource/dls-tiled:0.5.0
+    image: ${DLS_TILED_IMAGE:-dls-tiled:system-test}
     network_mode: host # Port 8407
     environment:
       - VITE_LOGIN_REDIRECT=false
     volumes:
       - ./services/tiled_config:/deploy/config
+      - tiled-storage:/storage
     command: ["tiled", "serve", "config", "--host", "0.0.0.0", "--port", "8407"]
     depends_on:
       keycloak:
         condition: service_healthy
+      tiled-setup:
+        condition: service_completed_successfully
     security_opt:
       - label=disable
 
@@ -175,3 +196,6 @@ services:
     restart: on-failure
     security_opt:
       - label=disable
+
+volumes:
+  tiled-storage:

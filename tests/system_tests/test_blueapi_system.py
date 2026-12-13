@@ -357,7 +357,7 @@ def test_task_metadata_propagated(
         "user": User.alice,
         "instrument_session": VALID_INSTRUMENT_SESSION[User.alice],
         "tiled_access_tags": [
-            '{"instrument": "adsim", "session": "cm12345-1", "kind": "raw"}',
+            "cm12345-1:raw",
         ],
         "blueapi_task_id": response.task_id,
     }

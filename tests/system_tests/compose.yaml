@@ -72,7 +72,7 @@ services:
   tiled-setup:
     image: ${DLS_TILED_IMAGE:-dls-tiled:system-test}
     build:
-      context: https://github.com/DiamondLightSource/dls-tiled.git#f7cb536381cf0ae22bfd4f7093372399a2232317
+      context: https://github.com/DiamondLightSource/dls-tiled.git#f4acb750de3b474cf8a608825d97b970ae4e4951
       target: runtime
       args:
         BUILDKIT_CONTEXT_KEEP_GIT_DIR: 1  # setuptools-scm needs .git

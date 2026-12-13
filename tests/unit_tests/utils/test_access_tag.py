@@ -1,6 +1,6 @@
 import pytest
 
-from blueapi.utils.serialization import access_blob
+from blueapi.utils.serialization import access_tag
 
 
 @pytest.mark.parametrize(
@@ -8,32 +8,32 @@ from blueapi.utils.serialization import access_blob
     [
         (
             "cm12345-1",
-            {"instrument": "ixx", "session": "cm12345-1", "kind": "raw"},
+            "cm12345-1:raw",
         ),
         (
             "cm12345-111",
-            {"instrument": "ixx", "session": "cm12345-111", "kind": "raw"},
+            "cm12345-111:raw",
         ),
         (
             "cv12345-1",
-            {"instrument": "ixx", "session": "cv12345-1", "kind": "raw"},
+            "cv12345-1:raw",
         ),
         (
             "cm12345678-1",
-            {"instrument": "ixx", "session": "cm12345678-1", "kind": "raw"},
+            "cm12345678-1:raw",
         ),
         (
             "cm12345678-111",
-            {"instrument": "ixx", "session": "cm12345678-111", "kind": "raw"},
+            "cm12345678-111:raw",
         ),
         (
             "cv12345678-111",
-            {"instrument": "ixx", "session": "cv12345678-111", "kind": "raw"},
+            "cv12345678-111:raw",
         ),
     ],
 )
-def test_access_blob_regex(input: str, output: dict):
-    assert access_blob(input, beamline="ixx") == output
+def test_access_tag_regex(input: str, output: str):
+    assert access_tag(input) == output
 
 
 @pytest.mark.parametrize(
@@ -48,9 +48,9 @@ def test_access_blob_regex(input: str, output: dict):
         "ab12g345-1",
     ],
 )
-def test_access_blob_regex_errors(input: str):
+def test_access_tag_regex_errors(input: str):
     with pytest.raises(
         ValueError,
         match=f"Unable to extract proposal and visit from instrument session {input}",
     ):
-        access_blob(input, beamline="ixx")
+        access_tag(input)

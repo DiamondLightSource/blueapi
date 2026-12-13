@@ -1,4 +1,3 @@
-import json
 import logging
 from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass
@@ -27,7 +26,7 @@ from blueapi.service.model import (
     WorkerTask,
 )
 from blueapi.service.numtracker import NumtrackerClient
-from blueapi.utils.serialization import access_blob
+from blueapi.utils.serialization import access_tag
 from blueapi.worker.event import ProgressEvent, TaskStatusEnum, WorkerEvent, WorkerState
 from blueapi.worker.task import Task
 from blueapi.worker.task_worker import TaskWorker, TrackableTask
@@ -147,7 +146,7 @@ def _tiled_session_container(tiled_client, instrument: str, instrument_session: 
     session beforehand (dls-tiled hydrate and sync-sessions), so blueapi only
     looks it up; its service account may only write under raw.
     """
-    access_blob(instrument_session, instrument)  # raises for a bad session
+    access_tag(instrument_session)  # raises for a bad session
     path = f"{instrument}/{instrument_session}/raw"
     try:
         return tiled_client[path]
@@ -222,9 +221,7 @@ def submit_task(
         md = config().env.metadata
         # We raise an InvalidConfigError on setting tiled_conf if this isn't set
         assert md
-        metadata["tiled_access_tags"] = [
-            json.dumps(access_blob(task_request.instrument_session, md.instrument))
-        ]
+        metadata["tiled_access_tags"] = [access_tag(task_request.instrument_session)]
     task = Task(
         name=task_request.name,
         args=task_request.args,

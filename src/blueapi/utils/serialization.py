@@ -28,13 +28,14 @@ def serialize(obj: Any) -> Any:
         return obj
 
 
-def access_blob(instrument_session: str, beamline: str) -> dict[str, Any]:
+def access_tag(instrument_session: str) -> str:
     """The access tag asking tiled to tag a node as raw data of this session
-    on this instrument (see dls_tiled.tags): the runs blueapi writes go under
-    <instrument>/<instrument session>/raw."""
+    (see dls_tiled.tags), e.g. "cm12345-1:raw": the runs blueapi writes go
+    under <instrument>/<instrument session>/raw, and tiled finds the
+    instrument from the session's folder."""
     if utils.INSTRUMENT_SESSION_RE.match(instrument_session) is None:
         raise ValueError(
             "Unable to extract proposal and visit from "
             f"instrument session {instrument_session}"
         )
-    return {"instrument": beamline, "session": instrument_session, "kind": "raw"}
+    return f"{instrument_session}:raw"

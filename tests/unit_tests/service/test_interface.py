@@ -1,4 +1,3 @@
-import json
 import uuid
 from dataclasses import dataclass
 from inspect import isawaitable
@@ -381,12 +380,7 @@ def test_get_task_by_id(
     }
 
     if tiled_enabled:
-        expected_access_tag = {
-            "instrument": "ixx",
-            "session": "cm12345-1",
-            "kind": "raw",
-        }
-        expected_metadata["tiled_access_tags"] = [json.dumps(expected_access_tag)]
+        expected_metadata["tiled_access_tags"] = ["cm12345-1:raw"]
 
     assert interface.get_task_by_id(task_id) == TrackableTask.model_construct(
         task_id=task_id,

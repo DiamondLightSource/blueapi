@@ -1,0 +1,11 @@
+env:
+  sources:
+    - kind: deviceManager
+      module: dodal.beamlines.i09
+    - kind: planFunctions
+      module: dodal.plan_stubs.wrapped
+  models:
+    # A module: allows every pydantic model defined in it or its submodules
+    - dodal.devices.electron_analyser
+    # A single class: allows only this model
+    - ophyd_async.core.TriggerInfo

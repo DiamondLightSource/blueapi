@@ -1,9 +1,10 @@
 import inspect
+import subprocess
 import time
 from asyncio import Queue
 from collections.abc import Generator
-from contextlib import nullcontext
 from enum import StrEnum, auto
+from itertools import count
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -17,7 +18,9 @@ from blueapi.client.rest import (
     BlueapiRestClient,
     BlueskyRemoteControlError,
     BlueskyRequestError,
+    InvalidParametersError,
     NotFoundError,
+    ParameterError,
     ServiceUnavailableError,
     UnauthorisedAccessError,
     UnknownPlanError,
@@ -35,6 +38,7 @@ from blueapi.service.model import (
     TaskResponse,
     WorkerTask,
 )
+from blueapi.utils import INSTRUMENT_SESSION_RE
 from blueapi.worker.event import (
     TaskResult,
     TaskStatus,
@@ -74,31 +78,9 @@ CURRENT_NUMTRACKER_NUM = 43
 _DATA_PATH = Path(__file__).parent
 
 
-# These system tests are run in the "system_tests" CI job, they can also be run
-# and debugged locally.
-#
-# 1. Spin up dummy versions of associated services
-# (outside of devcontainer)
-#
-# git submodule init
-# docker compose -f tests/system_tests/compose.yaml up -d
-#
-# 2. Spin up blueapi server (inside devcontainer)
-#
-# source tests/system_tests/.env
-# export TILED_SINGLE_USER_API_KEY=foo
-# blueapi -c tests/system_tests/config.yaml serve
-#
-# Note: You can login into blueapi using username: admin and password: admin
-# 3. Run the system tests
-# tox -e system-test
-#
-# 4. To tear down the associated services
-# (outside of devcontainer)
-#
-# docker compose -f tests/system_tests/compose.yaml down
-
-# This client will give tokens for alice
+# These system tests are run in the "system_tests" CI job.
+# They can also be run and debugged locally.
+# Follow the instructions in: docs/how-to/run-blueapi-and-services-locally
 
 
 def load_config(path: Path) -> ApplicationConfig:
@@ -115,6 +97,27 @@ def user(request) -> ValidUser:
 @pytest.fixture
 def instrument_session(request) -> str:
     return getattr(request, "param", VALID_INSTRUMENT_SESSION[User.alice])
+
+
+@pytest.fixture(scope="module")
+def local_numtracker():
+    """
+    Local version of what we expect the numtracker to provide
+
+    Allows different combinations of tests to be run without having to hard
+    code the expected scan numbers.
+    """
+    return count(CURRENT_NUMTRACKER_NUM + 1)
+
+
+@pytest.fixture
+def scan_id(local_numtracker) -> int:
+    """
+    The next value we expect to use for a scan_id
+
+    Should be used in any test that calls out to numtracker.
+    """
+    return next(local_numtracker)
 
 
 def task_factory(
@@ -156,7 +159,7 @@ def get_access_token(user: ValidUser) -> str:
 @pytest.fixture(scope="module")
 def client_without_auth() -> Generator[BlueapiClient]:
     with patch(
-        "blueapi.service.authentication.SessionManager.from_cache",
+        "blueapi.client.session.SessionManager.from_cache",
         return_value=None,
     ):
         yield BlueapiClient.from_config(config=ApplicationConfig())
@@ -166,7 +169,7 @@ def patch_session(user: ValidUser):
     mock_session_manager = MagicMock()
     mock_session_manager.get_valid_access_token.return_value = get_access_token(user)
     return patch(
-        "blueapi.service.authentication.SessionManager.from_cache",
+        "blueapi.client.session.SessionManager.from_cache",
         return_value=mock_session_manager,
     )
 
@@ -232,7 +235,7 @@ def blueapi_rest_client_get_methods() -> list[str]:
     return [
         name
         for name, method in BlueapiRestClient.__dict__.items()
-        if not name.startswith("__")
+        if not name.startswith("_")
         and callable(method)
         and len(params := inspect.signature(method).parameters) == 1
         and "self" in params
@@ -250,7 +253,7 @@ def clean_existing_tasks(rest_client: BlueapiRestClient):
 def reset_numtracker():
     server_config = load_config(Path(_DATA_PATH, "config.yaml"))
     nt_url = server_config.numtracker.url  # type: ignore - if numtracker is None we should fail
-    requests.post(
+    response = requests.post(
         str(nt_url),
         json={
             "query": f"""mutation {{
@@ -263,7 +266,11 @@ def reset_numtracker():
               }}
             }}"""
         },
-    ).raise_for_status()
+        headers={"authorization": "Bearer " + get_access_token(User.admin)},
+    )
+    response.raise_for_status()
+    if response.json().get("errors") is not None:
+        raise Exception(response.json())
     yield
 
 
@@ -341,7 +348,7 @@ def test_create_task_and_delete_task_by_id(
     rest_client.clear_task(create_task.task_id)
 
 
-def test_instrument_session_propagated(
+def test_task_metadata_propagated(
     rest_client: BlueapiRestClient, small_task: TaskRequest
 ):
     response = rest_client.create_task(small_task)
@@ -350,8 +357,9 @@ def test_instrument_session_propagated(
         "user": User.alice,
         "instrument_session": VALID_INSTRUMENT_SESSION[User.alice],
         "tiled_access_tags": [
-            '{"proposal": 12345, "visit": 1, "beamline": "adsim"}',
+            '{"proposal": "cm12345", "visit": 1, "beamline": "adsim"}',
         ],
+        "blueapi_task_id": response.task_id,
     }
 
 
@@ -532,23 +540,28 @@ def test_delete_current_environment(client: BlueapiClient):
 
 
 @pytest.mark.parametrize(
-    "task,scan_id,user",
+    "task,user",
     [
-        (
+        pytest.param(
             TaskRequest(
                 name="count",
-                params={
-                    "detectors": [
-                        "det",
-                    ],
-                    "num": 3,
-                },
+                args=[["det"], 3],
                 instrument_session=VALID_INSTRUMENT_SESSION[User.alice],
             ),
-            CURRENT_NUMTRACKER_NUM + 1,
             User.alice,
+            id="all_args",
         ),
-        (
+        pytest.param(
+            TaskRequest(
+                name="count",
+                args=[["det"]],
+                params={"num": 3},
+                instrument_session=VALID_INSTRUMENT_SESSION[User.alice],
+            ),
+            User.alice,
+            id="mixed_args_params",
+        ),
+        pytest.param(
             TaskRequest(
                 name="spec_scan",
                 params={
@@ -574,13 +587,18 @@ def test_delete_current_environment(client: BlueapiClient):
                 },
                 instrument_session=VALID_INSTRUMENT_SESSION[User.bob],
             ),
-            CURRENT_NUMTRACKER_NUM + 2,
             User.bob,
+            id="all_params",
         ),
     ],
 )
+@pytest.mark.parametrize("run_method", ["run_task", "run_blocking"])
 def test_plan_runs(
-    client_with_stomp: BlueapiClient, task: TaskRequest, scan_id: int, user: ValidUser
+    client_with_stomp: BlueapiClient,
+    task: TaskRequest,
+    scan_id: int,
+    user: ValidUser,
+    run_method: str,
 ):
     resource = Queue(maxsize=1)
     start = Queue(maxsize=1)
@@ -592,7 +610,8 @@ def test_plan_runs(
             if event.name == "stream_resource":
                 resource.put_nowait(event.doc)
 
-    final_event = client_with_stomp.run_task(task, on_event)
+    runner = getattr(client_with_stomp, run_method)
+    final_event = runner(task, on_event)
     assert isinstance(final_event.result, TaskResult)
     assert final_event.task_complete
     assert not final_event.task_failed
@@ -608,7 +627,14 @@ def test_plan_runs(
     assert stream_resource["run_start"] == start_doc["uid"]
     assert stream_resource["uri"] == f"file://localhost/tmp/adsim-{scan_id}-det.h5"
 
-    tiled_url = f"http://localhost:8407/api/v1/metadata/{start_doc['uid']}"
+    match = INSTRUMENT_SESSION_RE.match(start_doc["instrument_session"])
+    assert match
+    proposal = match["proposal"]
+    tiled_url = (
+        "http://localhost:8407/api/v1/metadata/"
+        f"{start_doc['instrument']}/{proposal}/{start_doc['instrument_session']}/"
+        f"{start_doc['uid']}"
+    )
     response = requests.get(
         tiled_url, headers={"authorization": "Bearer " + get_access_token(user)}
     )
@@ -623,6 +649,8 @@ def test_plan_runs(
     assert start_metadata["instrument_session"] == VALID_INSTRUMENT_SESSION[user]
     assert "scan_id" in start_metadata
     assert start_metadata["scan_id"] == scan_id
+    assert "blueapi_task_id" in start_metadata
+    assert start_metadata["blueapi_task_id"] == final_event.task_id
     assert "detectors" in start_metadata
     assert "det" in start_metadata["detectors"]
 
@@ -647,6 +675,73 @@ def test_stub_runs(client_with_stomp: BlueapiClient, task: TaskRequest):
     assert not final_event.task_failed
 
 
+@pytest.mark.parametrize(
+    "task,param_error,user",
+    [
+        (
+            TaskRequest(
+                name="count",
+                params={"detectors": "det", "num": 3},  # detectors should be list
+                instrument_session=VALID_INSTRUMENT_SESSION[User.alice],
+            ),
+            ParameterError(
+                loc=["body", "params", "detectors"],
+                msg="'str' instances are not allowed as a Sequence value",
+                type="sequence_str",
+                input="det",
+            ),
+            User.alice,
+        ),
+        (
+            TaskRequest(
+                name="spec_scan",
+                params={
+                    "detectors": ["det"],
+                    "spec": {
+                        "axis": "missing",  # doesn't exist
+                        "start": 0.0,
+                        "stop": 0.4,
+                        "num": 2,
+                        "type": "Linspace",
+                    },
+                },
+                instrument_session=VALID_INSTRUMENT_SESSION[User.bob],
+            ),
+            ParameterError(
+                loc=["body", "params", "spec", "Linspace", "axis"],
+                msg="Value error, Device missing cannot be found",
+                type="value_error",
+                input="missing",
+            ),
+            User.bob,
+        ),
+    ],
+)
+@pytest.mark.parametrize("run_method", ["run_task", "run_blocking"])
+def test_invalid_parameters_fail_cleanly(
+    client_with_stomp: BlueapiClient,
+    task: TaskRequest,
+    user: ValidUser,
+    param_error: ParameterError,
+    run_method: str,
+):
+    resource = Queue(maxsize=1)
+    start = Queue(maxsize=1)
+
+    def on_event(event: AnyEvent) -> None:
+        if isinstance(event, DataEvent):
+            if event.name == "start":
+                start.put_nowait(event.doc)
+            if event.name == "stream_resource":
+                resource.put_nowait(event.doc)
+
+    runner = getattr(client_with_stomp, run_method)
+    with pytest.raises(InvalidParametersError) as ipe:
+        runner(task, on_event)
+
+    assert ipe.value.errors == [param_error]
+
+
 # Regression test for #1480
 def test_task_submission_after_invalid_task(client_with_stomp: BlueapiClient):
     with pytest.raises(NotFoundError):
@@ -669,56 +764,40 @@ def test_task_submission_after_invalid_task(client_with_stomp: BlueapiClient):
 
 
 @pytest.mark.parametrize(
-    "instrument_session,user,expectation",
+    "instrument_session,user",
     [
-        (
-            # bob cannot submit a task that alice is on
-            VALID_INSTRUMENT_SESSION[User.alice],
-            User.bob,
-            pytest.raises(
-                UnauthorisedAccessError, match="Not authorized to submit task"
-            ),
-        ),
-        (
-            # alice cannot submit a task that bob is on
-            VALID_INSTRUMENT_SESSION[User.bob],
-            User.alice,
-            pytest.raises(
-                UnauthorisedAccessError, match="Not authorized to submit task"
-            ),
-        ),
-        (
-            # alice can submit a task that alice is on
-            VALID_INSTRUMENT_SESSION[User.alice],
-            User.alice,
-            nullcontext(),
-        ),
-        (
-            # bob can submit a task that bob is on
-            VALID_INSTRUMENT_SESSION[User.bob],
-            User.bob,
-            nullcontext(),
-        ),
-        (
-            # admin can submit a task that bob is on
-            VALID_INSTRUMENT_SESSION[User.bob],
-            User.admin,
-            nullcontext(),
-        ),
-        (
-            # admin can submit a task that alice is on
-            VALID_INSTRUMENT_SESSION[User.alice],
-            User.admin,
-            nullcontext(),
-        ),
-        (
-            # admin still needs to put a valid instrument_session
-            INVALID_INSTRUMENT_SESSION,
-            User.admin,
-            pytest.raises(
-                UnauthorisedAccessError, match="Not authorized to submit task"
-            ),
-        ),
+        # bob cannot submit a task that alice is on
+        (VALID_INSTRUMENT_SESSION[User.alice], User.bob),
+        # alice cannot submit a task that bob is on
+        (VALID_INSTRUMENT_SESSION[User.bob], User.alice),
+        # admin still needs to put a valid instrument_session
+        (INVALID_INSTRUMENT_SESSION, User.admin),
+    ],
+)
+@pytest.mark.parametrize("method_name", ["create_task", "run_blocking"])
+def test_run_task_without_authz(
+    client: BlueapiClient,
+    small_task: TaskRequest,
+    user: ValidUser,
+    instrument_session: str,
+    method_name: str,
+):
+    method = getattr(client, method_name)
+    with pytest.raises(UnauthorisedAccessError, match="Not authorized to submit task"):
+        method(small_task)
+
+
+@pytest.mark.parametrize(
+    "instrument_session,user",
+    [
+        # alice can submit a task that alice is on
+        (VALID_INSTRUMENT_SESSION[User.alice], User.alice),
+        # bob can submit a task that bob is on
+        (VALID_INSTRUMENT_SESSION[User.bob], User.bob),
+        # admin can submit a task that bob is on
+        (VALID_INSTRUMENT_SESSION[User.bob], User.admin),
+        # admin can submit a task that alice is on
+        (VALID_INSTRUMENT_SESSION[User.alice], User.admin),
     ],
 )
 def test_create_task_authorization(
@@ -726,10 +805,8 @@ def test_create_task_authorization(
     small_task: TaskRequest,
     user: ValidUser,
     instrument_session: str,
-    expectation,
 ):
-    with expectation:
-        client.create_task(small_task)
+    client.create_task(small_task)
 
 
 def test_non_admin_can_only_get_own_tasks(
@@ -890,3 +967,78 @@ def test_admin_can_abort_any_task(
             task_factory(user, VALID_INSTRUMENT_SESSION[user], time=1)
         )
         client_factory[AdminUser.admin].abort()
+
+
+def test_run_blocking_requires_auth(
+    client_without_auth: BlueapiClient, small_task: TaskRequest
+):
+    with pytest.raises(UnauthorisedAccessError):
+        client_without_auth.run_blocking(small_task)
+
+
+# Kept last: installs packages into the environment, so it must not run
+# before (and potentially disturb) the tests above.
+@pytest.mark.parametrize(
+    "repos,expected_location_name,expected_version",
+    [
+        pytest.param(
+            [("dodal", "2.6.2"), ("dodalv3.0.0", "3.0.0")],
+            "dodalv3.0.0",
+            "3.0.0",
+            id="v2-then-v3",
+        ),
+        pytest.param(
+            [("dodalv3.0.0", "3.0.0"), ("dodal", "2.6.2")],
+            "dodal",
+            "2.6.2",
+            id="v3-then-v2",
+        ),
+    ],
+)
+def test_setup_scratch_last_repo_wins_for_duplicate_package(
+    tmp_path: Path,
+    repos: list[tuple[str, str]],
+    expected_location_name: str,
+    expected_version: str,
+):
+    """
+    Regression test for https://github.com/DiamondLightSource/blueapi/issues/1590
+
+    Two scratch repositories both provide the dls-dodal package, pinned to
+    different tags. setup-scratch installs each editable in config order, so
+    the later entry must be what is left installed.
+    """
+    scratch_root = tmp_path / "scratch"
+    scratch_root.mkdir()
+    overlay = tmp_path / "overlay.yaml"
+    repo_entries = "\n".join(
+        f"""    - name: {name}
+      remote_url: https://github.com/DiamondLightSource/dodal.git
+      target_revision: "{revision}\""""
+        for name, revision in repos
+    )
+    overlay.write_text(f"""
+scratch:
+  root: {scratch_root}
+  repositories:
+{repo_entries}
+""")
+
+    result = subprocess.run(
+        ["uv", "run", "blueapi", "-c", str(overlay), "setup-scratch"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    installed = subprocess.run(
+        ["uv", "run", "--no-sync", "uv", "pip", "show", "dls-dodal"],
+        capture_output=True,
+        text=True,
+    )
+    assert (
+        f"Editable project location: {scratch_root / expected_location_name}"
+        in installed.stdout
+    )
+    assert "Name: dls-dodal" in installed.stdout
+    assert f"Version: {expected_version}" in installed.stdout

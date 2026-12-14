@@ -4,22 +4,31 @@ on:
 env:
   # https://github.com/pytest-dev/pytest/issues/2042
   PY_IGNORE_IMPORTMISMATCH: "1"
+  # test: sim IOCs and gateways from example-services, ci: the containerised blueapi server.
+  # Set here as --profile would replace COMPOSE_PROFILES=test from tests/system_tests/.env
+  COMPOSE_PROFILES: test,ci
 
 jobs:
   run:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          # Need this to get version number from last tag
-          fetch-depth: 0
+          fetch-depth: 1
           # Check out example services
           submodules: true
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
+
+      - name: Set up Docker Compose
+        uses: docker/setup-compose-action@v2
+
+      - name: Read dodal version from uv.lock
+        run: echo "DODAL_VERSION=$(grep -A1 '^name = "dls-dodal"$' uv.lock | sed -n 's/^version = "\(.*\)"$/\1/p')" >> "$GITHUB_ENV"
 
       - name: Cache Docker Compose Images
         id: cache-docker
@@ -37,7 +46,6 @@ jobs:
             example-services/services/epics-opis/compose.yml
             example-services/services/phoebus/compose.yml
 
-
       - name: Display Cache Info
         run: |
           echo "Cache hit for all images: ${{ steps.cache-docker.outputs.cache-hit }}"
@@ -51,24 +59,19 @@ jobs:
           else
             echo "No images processed"
           fi
-              
-      # - name: Set up Docker Compose
-      #   uses: docker/setup-compose-action@v2
-      #   with:
-      #     version: v5.4.0
-      
-      - name: Run all example services
-        run: docker compose -f tests/system_tests/compose.yaml up -d
 
-      - name: Start Blueapi Server
-        env:
-          EPICS_CA_NAME_SERVERS: 127.0.0.1:9064
-          EPICS_PVA_NAME_SERVERS: 127.0.0.1:9075
-        run: uv run blueapi -c ${{ github.workspace }}/tests/system_tests/config.yaml serve &
+      - name: Compose services
+        # Wait on blueapi only: --wait on everything fails on the one-shot init container exiting
+        run: |
+          docker compose -f tests/system_tests/compose.yaml up -d
+          docker compose -f tests/system_tests/compose.yaml up -d --wait --wait-timeout 600 blueapi
+
+      - name: Install browser for device flow login
+        run: uv run --locked playwright install --with-deps chromium
 
       - name: Run tests
-        run: uv run --locked tox -e system-test
+        run: uv run --locked tox -e client-system-test,system-test
 
-      - name: Stop services
-        if: always()
-        run: docker compose -f tests/system_tests/compose.yaml down
+      - name: Compose logs
+        if: failure()
+        run: docker compose -f tests/system_tests/compose.yaml logs

@@ -3,17 +3,15 @@ import itertools
 import threading
 from collections.abc import Callable, Iterable
 from concurrent.futures import Future
-from pathlib import Path
 from queue import Full
-from typing import Any, TypeVar
-from unittest.mock import ANY, MagicMock, Mock, patch
+from typing import Any
+from unittest.mock import MagicMock, Mock, patch
 
 import pydantic
 import pytest
 from bluesky.protocols import Movable, Readable, Status
 from bluesky.utils import MsgGenerator
 from dodal.common import inject
-from dodal.common.types import UpdatingPathProvider
 from observability_utils.tracing import (
     JsonObjectSpanExporter,
     asserting_span_exporter,
@@ -36,6 +34,7 @@ from blueapi.worker import (
     WorkerState,
 )
 from blueapi.worker.event import TaskResult, TaskStatusEnum
+from blueapi.worker.task import TaskParameterError
 
 _SIMPLE_TASK = Task(name="sleep", params={"time": 0.0})
 _LONG_TASK = Task(name="sleep", params={"time": 1.0})
@@ -184,9 +183,7 @@ def test_submit_task(
     assert worker.get_tasks() == []
     task_id = worker.submit_task(_SIMPLE_TASK)
     assert worker.get_tasks() == [
-        TrackableTask.model_construct(
-            task_id=task_id, request_id=ANY, task=_SIMPLE_TASK
-        )
+        TrackableTask.model_construct(task_id=task_id, task=_SIMPLE_TASK)
     ]
 
 
@@ -194,18 +191,12 @@ def test_submit_multiple_tasks(worker: TaskWorker) -> None:
     assert worker.get_tasks() == []
     task_id_1 = worker.submit_task(_SIMPLE_TASK)
     assert worker.get_tasks() == [
-        TrackableTask.model_construct(
-            task_id=task_id_1, request_id=ANY, task=_SIMPLE_TASK
-        )
+        TrackableTask.model_construct(task_id=task_id_1, task=_SIMPLE_TASK)
     ]
     task_id_2 = worker.submit_task(_LONG_TASK)
     assert worker.get_tasks() == [
-        TrackableTask.model_construct(
-            task_id=task_id_1, request_id=ANY, task=_SIMPLE_TASK
-        ),
-        TrackableTask.model_construct(
-            task_id=task_id_2, request_id=ANY, task=_LONG_TASK
-        ),
+        TrackableTask.model_construct(task_id=task_id_1, task=_SIMPLE_TASK),
+        TrackableTask.model_construct(task_id=task_id_2, task=_LONG_TASK),
     ]
 
 
@@ -218,16 +209,12 @@ def test_stop_with_task_pending(inert_worker: TaskWorker) -> None:
 def test_restart_leaves_task_pending(worker: TaskWorker) -> None:
     task_id = worker.submit_task(_SIMPLE_TASK)
     assert worker.get_tasks() == [
-        TrackableTask.model_construct(
-            task_id=task_id, request_id=ANY, task=_SIMPLE_TASK
-        )
+        TrackableTask.model_construct(task_id=task_id, task=_SIMPLE_TASK)
     ]
     worker.stop()
     worker.start()
     assert worker.get_tasks() == [
-        TrackableTask.model_construct(
-            task_id=task_id, request_id=ANY, task=_SIMPLE_TASK
-        )
+        TrackableTask.model_construct(task_id=task_id, task=_SIMPLE_TASK)
     ]
 
 
@@ -235,24 +222,18 @@ def test_submit_before_start_pending(inert_worker: TaskWorker) -> None:
     task_id = inert_worker.submit_task(_SIMPLE_TASK)
     inert_worker.start()
     assert inert_worker.get_tasks() == [
-        TrackableTask.model_construct(
-            task_id=task_id, request_id=ANY, task=_SIMPLE_TASK
-        )
+        TrackableTask.model_construct(task_id=task_id, task=_SIMPLE_TASK)
     ]
     inert_worker.stop()
     assert inert_worker.get_tasks() == [
-        TrackableTask.model_construct(
-            task_id=task_id, request_id=ANY, task=_SIMPLE_TASK
-        )
+        TrackableTask.model_construct(task_id=task_id, task=_SIMPLE_TASK)
     ]
 
 
 def test_clear_task(worker: TaskWorker) -> None:
     task_id = worker.submit_task(_SIMPLE_TASK)
     assert worker.get_tasks() == [
-        TrackableTask.model_construct(
-            task_id=task_id, request_id=ANY, task=_SIMPLE_TASK
-        )
+        TrackableTask.model_construct(task_id=task_id, task=_SIMPLE_TASK)
     ]
     assert worker.clear_task(task_id)
     assert worker.get_tasks() == []
@@ -460,18 +441,7 @@ def begin_task_and_wait_until_complete(
 #
 
 
-@pytest.fixture
-def path_provider(tmp_path: Path):
-    # Prevents issue with leftover state from beamline tests
-    with patch("dodal.plan_stubs.data_session.get_path_provider") as mock:
-        mock.return_value = MagicMock(spec=UpdatingPathProvider, return_value=tmp_path)
-        mock.return_value.data_session.return_value = "foo"
-        yield
-
-
-def test_worker_and_data_events_produce_in_order(
-    worker: TaskWorker, path_provider
-) -> None:
+def test_worker_and_data_events_produce_in_order(worker: TaskWorker) -> None:
     assert_running_count_plan_produces_ordered_worker_and_data_events(
         [
             WorkerEvent(
@@ -550,10 +520,7 @@ def assert_running_count_plan_produces_ordered_worker_and_data_events(
             assert actual.name == expected.name
 
 
-E = TypeVar("E")
-
-
-def take_n_events(
+def take_n_events[E](
     stream: EventStream[E, Any],
     num: int,
 ) -> Future[list[E]]:
@@ -561,14 +528,14 @@ def take_n_events(
     return take_events(stream, lambda _: next(count) >= num)
 
 
-def take_events(
+def take_events[E](
     stream: EventStream[E, Any],
     cutoff_predicate: Callable[[E], bool],
 ) -> Future[list[E]]:
     events: list[E] = []
     future: Future[list[E]] = Future()
 
-    def on_event(event: E, event_id: str | None) -> None:
+    def on_event(event: E) -> None:
         events.append(event)
         if cutoff_predicate(event):
             future.set_result(events)
@@ -604,7 +571,7 @@ def take_events_from_streams(
     events: list[Any] = []
     future: Future[list[Any]] = Future()
 
-    def on_event(event: Any, event_id: str | None) -> None:
+    def on_event(event: Any) -> None:
         print(event)
         events.append(event)
         if cutoff_predicate(event):
@@ -698,19 +665,6 @@ def test_submit_task_span_ok(
         worker.submit_task(_SIMPLE_TASK)
 
 
-@patch("blueapi.worker.task_worker.get_baggage")
-def test_submit_task_with_correlation_id(
-    mock_get_baggage: Mock,
-    exporter: JsonObjectSpanExporter,
-    worker: TaskWorker,
-) -> None:
-    mock_get_baggage.return_value = "foo"
-    task_id = worker.submit_task(_SIMPLE_TASK)
-    trackable_task = worker.get_task_by_id(task_id)
-    assert trackable_task is not None
-    assert trackable_task.request_id == "foo"
-
-
 def test_clear_task_span_ok(
     exporter: JsonObjectSpanExporter, worker: TaskWorker
 ) -> None:
@@ -737,7 +691,7 @@ def test_injected_devices_are_found(
         yield from ()
 
     context.register_plan(injected_device_plan)
-    params = Task(name="injected_device_plan").prepare_params(context)
+    _, params = Task(name="injected_device_plan").prepare_params(context)
     assert params["dev"] == fake_device
 
 
@@ -853,7 +807,7 @@ def test_injected_composite_devices_are_found(
     context: BlueskyContext,
 ):
     context.register_plan(injected_device_plan)
-    params = Task(name="injected_device_plan").prepare_params(context)
+    _, params = Task(name="injected_device_plan").prepare_params(context)
     assert params["composite"].fake_device == fake_device
     assert params["composite"].second_fake_device == second_fake_device
 
@@ -874,7 +828,7 @@ def test_injected_composite_with_pydantic_dataclass(
     second_fake_device: FakeDevice,
 ):
     context.register_plan(injected_dataclass_device_plan)
-    params = Task(name="injected_dataclass_device_plan").prepare_params(context)
+    _, params = Task(name="injected_dataclass_device_plan").prepare_params(context)
     assert params["composite"].fake_device == fake_device
     assert params["composite"].second_fake_device == second_fake_device
 
@@ -885,7 +839,7 @@ def test_injected_composite_with_standard_dataclass(
     second_fake_device: FakeDevice,
 ):
     context.register_plan(injected_standard_dataclass_device_plan)
-    params = Task(name="injected_standard_dataclass_device_plan").prepare_params(
+    _, params = Task(name="injected_standard_dataclass_device_plan").prepare_params(
         context
     )
     assert params["composite"].fake_device == fake_device
@@ -900,7 +854,9 @@ def test_plan_module_with_composite_devices_can_be_loaded_before_device_module(
     context_without_devices.register_plan(injected_device_plan)
     context_without_devices.register_device(fake_device)
     context_without_devices.register_device(second_fake_device)
-    params = Task(name="injected_device_plan").prepare_params(context_without_devices)
+    _, params = Task(name="injected_device_plan").prepare_params(
+        context_without_devices
+    )
     assert params["composite"].fake_device == fake_device
     assert params["composite"].second_fake_device == second_fake_device
 
@@ -922,3 +878,288 @@ def test_task_result_serialization(plan_result, task_result, type_name):
     res = TaskResult.from_result(plan_result)
     assert res.result == task_result
     assert res.type == type_name
+
+
+@pytest.mark.parametrize(
+    "status,complete",
+    [
+        (None, False),
+        (
+            TaskStatus(
+                task_id="foo", result=None, task_complete=False, task_failed=False
+            ),
+            False,
+        ),
+        (
+            TaskStatus(
+                task_id="foo", result=None, task_complete=True, task_failed=False
+            ),
+            True,
+        ),
+    ],
+)
+def test_worker_event_complete(status: TaskStatus | None, complete: bool):
+    event = WorkerEvent(
+        state=WorkerState.IDLE, task_status=status
+    )  # state is not used in check
+    assert event.is_complete() == complete
+
+
+def test_worker_event_task_id():
+    event = WorkerEvent(
+        state=WorkerState.RUNNING,
+        task_status=TaskStatus(
+            task_id="foo", result=None, task_complete=False, task_failed=False
+        ),
+    )
+    assert event.task_id == "foo"
+
+
+def test_worker_event_no_task_id():
+    event = WorkerEvent(state=WorkerState.IDLE, task_status=None)
+    assert event.task_id is None
+
+
+def test_task_worker_passes_positional_args(
+    context: BlueskyContext,
+) -> None:
+    def positional_plan(value: int) -> MsgGenerator:
+        yield from ()
+
+    context.register_plan(positional_plan)
+
+    task = Task(name="positional_plan", args=[42])
+    args, kwargs = task.prepare_params(context)
+
+    assert args == [42]
+    assert kwargs == {}
+
+
+def test_task_worker_passes_multiple_positional_args(
+    context: BlueskyContext,
+) -> None:
+    def positional_plan(first: int, second: int) -> MsgGenerator:
+        yield from ()
+
+    context.register_plan(positional_plan)
+    task = Task(name="positional_plan", args=[1, 2])
+    args, kwargs = task.prepare_params(context)
+
+    assert args == [1, 2]
+    assert kwargs == {}
+
+
+def test_task_worker_passes_positional_and_keyword_args(
+    context: BlueskyContext,
+) -> None:
+    def mixed_plan(
+        first: int,
+        second: int,
+        *,
+        third: int,
+    ) -> MsgGenerator:
+        yield from ()
+
+    context.register_plan(mixed_plan)
+    task = Task(
+        name="mixed_plan",
+        args=[1, 2],
+        params={"third": 3},
+    )
+    args, kwargs = task.prepare_params(context)
+    assert args == [1, 2]
+    assert kwargs == {"third": 3}
+
+
+def test_task_worker_resolves_positional_device(
+    context: BlueskyContext,
+    fake_device: FakeDevice,
+) -> None:
+    def positional_device_plan(device: FakeDevice) -> MsgGenerator:
+        yield from ()
+
+    context.register_plan(positional_device_plan)
+
+    task = Task(name="positional_device_plan", args=[fake_device.name])
+    args, kwargs = task.prepare_params(context)
+    assert args == [fake_device]
+    assert kwargs == {}
+
+
+def test_positional_only_plan(fake_device: FakeDevice) -> None:
+    def positional_only_plan(val: int, /, device: FakeDevice) -> MsgGenerator:
+        yield from ()
+
+    context = BlueskyContext()
+    context.register_device(fake_device)
+    context.register_plan(positional_only_plan)
+
+    task = Task(
+        name="positional_only_plan",
+        args=[1],
+        params={"device": fake_device.name},
+    )
+
+    args, kwargs = task.prepare_params(context)
+    assert args == [1]
+    assert kwargs == {"device": fake_device}
+
+
+def test_var_positional_plan(fake_device: FakeDevice) -> None:
+    def positional_device_plan(val: int, *device: FakeDevice) -> MsgGenerator:
+        yield from ()
+
+    context = BlueskyContext()
+    context.register_device(fake_device)
+    context.register_plan(positional_device_plan)
+
+    task = Task(
+        name="positional_device_plan",
+        args=[1, fake_device.name, fake_device.name],
+    )
+    args, kwargs = task.prepare_params(context)
+    assert args == [1, fake_device, fake_device]
+    assert kwargs == {}
+
+
+def test_positional_only_and_var_positional_plan(
+    fake_device: FakeDevice,
+) -> None:
+    def positional_device_plan(val: int, /, *device: FakeDevice) -> MsgGenerator:
+        yield from ()
+
+    context = BlueskyContext()
+    context.register_device(fake_device)
+    context.register_plan(positional_device_plan)
+
+    task = Task(
+        name="positional_device_plan",
+        args=[1, fake_device.name, fake_device.name],
+    )
+
+    args, kwargs = task.prepare_params(context)
+    assert args == [1, fake_device, fake_device]
+    assert kwargs == {}
+
+
+def test_var_keyword_plan(fake_device: FakeDevice) -> None:
+    def keyword_device_plan(val: int, **devices: FakeDevice) -> MsgGenerator:
+        yield from ()
+
+    context = BlueskyContext()
+    context.register_device(fake_device)
+    context.register_plan(keyword_device_plan)
+
+    task = Task(
+        name="keyword_device_plan",
+        args=[1],
+        params={"first": fake_device.name, "second": fake_device.name},
+    )
+    args, kwargs = task.prepare_params(context)
+    assert args == [1]
+    assert kwargs == {"first": fake_device, "second": fake_device}
+
+
+def test_positional_only_and_var_keyword_plan(
+    fake_device: FakeDevice,
+) -> None:
+    def positional_only_plan(val: int, /, **devices: FakeDevice) -> MsgGenerator:
+        yield from ()
+
+    context = BlueskyContext()
+    context.register_device(fake_device)
+    context.register_plan(positional_only_plan)
+
+    task = Task(
+        name="positional_only_plan",
+        args=[1],
+        params={"first": fake_device.name, "second": fake_device.name},
+    )
+    args, kwargs = task.prepare_params(context)
+    assert args == [1]
+    assert kwargs == {"first": fake_device, "second": fake_device}
+
+
+def test_arg_in_args_and_kwargs():
+    def positionals(one: int, two: int) -> MsgGenerator:
+        yield from []
+
+    context = BlueskyContext()
+    context.register_plan(positionals)
+
+    task = Task(name="positionals", args=[1], params={"one": 2})
+    with pytest.raises(TaskParameterError, match="Invalid arguments to plan") as tpe:
+        task.prepare_params(context)
+
+    assert tpe.value.errors[0]["msg"] == "multiple values for argument 'one'"
+
+
+@pytest.mark.parametrize(
+    "extra_args",
+    [[], [2], [2, 3]],
+    ids=["no_extra_args", "one_extra_arg", "two_extra_args"],
+)
+@pytest.mark.parametrize(
+    "keyword_only_params",
+    [{}, {"group": "test"}, {"wait": True}, {"group": "test", "wait": True}],
+    ids=["no_keyword_only_params", "with_group", "with_wait", "with_group_and_wait"],
+)
+@pytest.mark.parametrize(
+    "variadic_kwargs",
+    [{}, {"custom": "value"}, {"custom": "value", "another": 42}],
+    ids=["no_variadic_kwargs", "one_variadic_kwarg", "two_variadic_kwargs"],
+)
+def test_plan_args_with_keyword_only_params_and_variadic_kwargs(
+    fake_device: FakeDevice,
+    extra_args: list[int],
+    keyword_only_params: dict[str, Any],
+    variadic_kwargs: dict[str, Any],
+):
+    def args_with_keyword_only_params_and_variadic_kwargs(
+        obj: FakeDevice,
+        *args: Any,
+        group: str | None = None,
+        wait: bool = False,
+        **kwargs: Any,
+    ) -> MsgGenerator:
+        yield from []
+
+    context = BlueskyContext()
+    context.register_plan(args_with_keyword_only_params_and_variadic_kwargs)
+    context.register_device(fake_device)
+
+    task = Task(
+        name="args_with_keyword_only_params_and_variadic_kwargs",
+        args=[fake_device.name, 1, *extra_args],
+        params={**keyword_only_params, **variadic_kwargs},
+    )
+    prepared_args, prepared_kwargs = task.prepare_params(context)
+
+    expected_args = [fake_device, 1, *extra_args]
+    expected_kwargs = {
+        "group": None,  # Defaults supplied by schema from registering plan.
+        "wait": False,  # Defaults supplied by schema from registering plan.
+        **keyword_only_params,
+        **variadic_kwargs,
+    }
+    assert prepared_args == expected_args
+    assert prepared_kwargs == expected_kwargs
+
+
+def test_string_default_is_not_treated_as_device_injection():
+    def plan_with_default_str(arg: str = "primary") -> MsgGenerator:
+        yield from []
+
+    primary = FakeDevice("primary")
+    context = BlueskyContext()
+    context.register_device(primary)
+    context.register_plan(plan_with_default_str)
+
+    task = Task(name="plan_with_default_str")
+
+    args, kwargs = task.prepare_params(context)
+    assert args == []
+    # Defaults provided by plan. Checking that device with same name is not added
+    # by mistake as the default plan value. The kwargs is provided by pydantic model
+    # from schema.
+    assert kwargs == {"arg": "primary"}

@@ -3,39 +3,23 @@ import stat
 import uuid
 from collections.abc import Generator
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from unittest.mock import ANY, MagicMock, Mock, PropertyMock, call, patch
+from unittest.mock import ANY, MagicMock, Mock, call, patch
 
 import pytest
 from git import Repo
 
-from blueapi.cli.scratch import (
-    _fetch_installed_packages_details,
-    _get_project_name_from_pyproject,
-    ensure_repo,
-    get_python_environment,
-    scratch_install,
-    setup_scratch,
-)
+from blueapi.cli.scratch import ensure_repo, scratch_install, setup_scratch
 from blueapi.config import ScratchConfig, ScratchRepository
-from blueapi.service.model import PackageInfo, SourceInfo
 from blueapi.utils import get_owner_gid
 
 
 @pytest.fixture
-def directory_path() -> Generator[Path]:
-    temporary_directory = TemporaryDirectory()
-    yield Path(temporary_directory.name)
-    temporary_directory.cleanup()
-
-
-@pytest.fixture
-def directory_path_with_sgid(directory_path: Path) -> Path:
+def directory_path_with_sgid(tmp_path: Path) -> Path:
     os.chmod(
-        directory_path,
-        os.stat(directory_path).st_mode + stat.S_ISGID,
+        tmp_path,
+        os.stat(tmp_path).st_mode + stat.S_ISGID,
     )
-    return directory_path
+    return tmp_path
 
 
 @pytest.fixture
@@ -48,7 +32,7 @@ def file_path(directory_path_with_sgid: Path) -> Generator[Path]:
 
 
 @pytest.fixture
-def nonexistant_path(directory_path_with_sgid: Path) -> Path:
+def nonexistent_path(directory_path_with_sgid: Path) -> Path:
     file_path = directory_path_with_sgid / str(uuid.uuid4())
     assert not file_path.exists()
     return file_path
@@ -75,9 +59,9 @@ def test_scratch_install_fails_on_file(file_path: Path):
         scratch_install(file_path, timeout=1.0)
 
 
-def test_scratch_install_fails_on_nonexistant_path(nonexistant_path: Path):
+def test_scratch_install_fails_on_nonexistent_path(nonexistent_path: Path):
     with pytest.raises(KeyError):
-        scratch_install(nonexistant_path, timeout=1.0)
+        scratch_install(nonexistent_path, timeout=1.0)
 
 
 @patch("blueapi.cli.scratch.Popen")
@@ -93,6 +77,95 @@ def test_scratch_install_fails_on_non_zero_exit_code(
 
     with pytest.raises(RuntimeError):
         scratch_install(directory_path_with_sgid, timeout=1.0)
+
+
+@pytest.fixture
+def locked_and_other_repos(tmp_path: Path) -> tuple[Path, Path]:
+    locked = tmp_path / "village_bluesky"
+    other = tmp_path / "dodal"
+    locked.mkdir()
+    other.mkdir()
+    (locked / "uv.lock").write_text("")
+    return locked, other
+
+
+def _successful_process() -> Mock:
+    process = Mock()
+    process.returncode = 0
+    return process
+
+
+@patch("blueapi.cli.scratch.Popen")
+def test_scratch_install_with_locked_repo_syncs_then_installs_without_deps(
+    mock_popen: Mock,
+    locked_and_other_repos: tuple[Path, Path],
+):
+    locked, other = locked_and_other_repos
+    mock_popen.return_value = _successful_process()
+
+    scratch_install(locked, other, timeout=1.0, locked_repo=locked)
+
+    assert mock_popen.call_count == 2
+    sync_args = mock_popen.call_args_list[0].args[0]
+    assert sync_args[:4] == ["uv", "sync", "--locked", "--inexact"]
+    assert str(locked) in sync_args
+    assert mock_popen.call_args_list[1] == call(
+        ["uv", "pip", "install", "--no-deps", "-e", str(other)]
+    )
+
+
+@patch("blueapi.cli.scratch.Popen")
+def test_scratch_install_fails_if_lock_file_missing(
+    mock_popen: Mock,
+    locked_and_other_repos: tuple[Path, Path],
+):
+    locked, other = locked_and_other_repos
+    (locked / "uv.lock").unlink()
+
+    with pytest.raises(FileNotFoundError, match="uv.lock"):
+        scratch_install(locked, other, timeout=1.0, locked_repo=locked)
+
+    mock_popen.assert_not_called()
+
+
+@patch("blueapi.cli.scratch.Popen")
+def test_scratch_install_stops_if_uv_sync_fails(
+    mock_popen: Mock,
+    locked_and_other_repos: tuple[Path, Path],
+):
+    locked, other = locked_and_other_repos
+    mock_popen.return_value.returncode = 1
+
+    with pytest.raises(RuntimeError, match="Exit Code: 1"):
+        scratch_install(locked, other, timeout=1.0, locked_repo=locked)
+
+    mock_popen.assert_called_once()
+
+
+@patch("blueapi.cli.scratch.ensure_repo")
+@patch("blueapi.cli.scratch.scratch_install")
+def test_setup_scratch_passes_locked_repo(
+    mock_scratch_install: Mock,
+    mock_ensure_repo: Mock,
+    directory_path_with_sgid: Path,
+):
+    config = ScratchConfig(
+        root=directory_path_with_sgid,
+        repositories=[
+            ScratchRepository(name="foo", remote_url="http://example.com/foo.git"),
+            ScratchRepository(
+                name="bar", remote_url="http://example.com/bar.git", use_uv_lock=True
+            ),
+        ],
+    )
+    setup_scratch(config, install_timeout=120.0)
+
+    mock_scratch_install.assert_called_once_with(
+        directory_path_with_sgid / "foo",
+        directory_path_with_sgid / "bar",
+        timeout=120.0,
+        locked_repo=directory_path_with_sgid / "bar",
+    )
 
 
 @patch("blueapi.cli.scratch.Repo")
@@ -113,18 +186,18 @@ def test_repo_not_cloned_and_validated_if_found_locally(
 @patch("blueapi.cli.scratch.Repo")
 def test_repo_cloned_if_not_found_locally(
     mock_repo: Mock,
-    nonexistant_path: Path,
+    nonexistent_path: Path,
 ):
     repo = MagicMock(spec=Repo)
     # No branch is specified so raise error if branches are checked
     del repo.heads
     mock_repo.clone_from.return_value = repo
 
-    ensure_repo("http://example.com/foo.git", nonexistant_path)
+    ensure_repo("http://example.com/foo.git", nonexistent_path)
     mock_repo.assert_not_called()
     mock_repo.clone_from.assert_called_once_with(
         "http://example.com/foo.git",
-        nonexistant_path,
+        nonexistent_path,
         branch=None,
         filter="blob:none",
     )
@@ -160,12 +233,12 @@ def test_repo_discovery_errors_if_file_found_with_repo_name(file_path: Path):
 
 
 @patch("blueapi.cli.scratch.Repo")
-def test_cloned_repo_changes_to_new_branch(mock_repo, directory_path: Path):
+def test_cloned_repo_changes_to_new_branch(mock_repo, tmp_path: Path):
     repo = MagicMock(name="ClonedRepo", spec=Repo)
     repo.heads.demo = None
     mock_repo.clone_from.return_value = repo
 
-    ensure_repo("http://example.com/foo.git", directory_path / "demo_branch", "demo")
+    ensure_repo("http://example.com/foo.git", tmp_path / "demo_branch", "demo")
 
     mock_repo.clone_from.assert_called_once_with(
         "http://example.com/foo.git",
@@ -176,23 +249,23 @@ def test_cloned_repo_changes_to_new_branch(mock_repo, directory_path: Path):
 
 
 @patch("blueapi.cli.scratch.Repo")
-def test_existing_repo_not_changed_to_existing_branch(mock_repo, directory_path: Path):
-    (directory_path / "demo_branch").mkdir()
+def test_existing_repo_not_changed_to_existing_branch(mock_repo, tmp_path: Path):
+    (tmp_path / "demo_branch").mkdir()
 
-    ensure_repo("http://example.com/foo.git", directory_path / "demo_branch", "demo")
+    ensure_repo("http://example.com/foo.git", tmp_path / "demo_branch", "demo")
 
-    mock_repo.assert_called_once_with(directory_path / "demo_branch")
+    mock_repo.assert_called_once_with(tmp_path / "demo_branch")
     mock_repo.clone_from.assert_not_called()
 
 
 @patch("blueapi.cli.scratch.Repo")
-def test_existing_repo_not_changed_to_new_branch(mock_repo, directory_path: Path):
-    (directory_path / "demo_branch").mkdir()
+def test_existing_repo_not_changed_to_new_branch(mock_repo, tmp_path: Path):
+    (tmp_path / "demo_branch").mkdir()
     repo = MagicMock(name="ExistingRepo", spec=Repo)
     repo.heads.demo = None
     mock_repo.return_value = repo
 
-    ensure_repo("http://example.com/foo.git", directory_path / "demo_branch", "demo")
+    ensure_repo("http://example.com/foo.git", tmp_path / "demo_branch", "demo")
 
     mock_repo.clone_from.assert_not_called()
     repo.create_head.assert_not_called()
@@ -201,17 +274,17 @@ def test_existing_repo_not_changed_to_new_branch(mock_repo, directory_path: Path
 @patch("blueapi.cli.scratch.Repo")
 @patch("blueapi.cli.scratch.LOGGER")
 def test_existing_repo_state_checked(
-    mock_logger: MagicMock, mock_repo: MagicMock, directory_path: Path
+    mock_logger: MagicMock, mock_repo: MagicMock, tmp_path: Path
 ):
     repo = mock_repo.return_value
     repo.head.commit.name_rev = "current"
     repo.refs = {"demo": Mock()}
 
-    ensure_repo("http://example.com/foo.git", directory_path, "demo")
+    ensure_repo("http://example.com/foo.git", tmp_path, "demo")
 
     mock_logger.warning.assert_called_once_with(
         "Repository %s not at target revision: %r instead of %r",
-        directory_path.name,
+        tmp_path.name,
         repo.head.commit.name_rev,
         "demo",
     )
@@ -220,13 +293,13 @@ def test_existing_repo_state_checked(
 @patch("blueapi.cli.scratch.Repo")
 @patch("blueapi.cli.scratch.LOGGER")
 def test_existing_repo_unknown_revision(
-    mock_logger: MagicMock, mock_repo: MagicMock, directory_path: Path
+    mock_logger: MagicMock, mock_repo: MagicMock, tmp_path: Path
 ):
     repo = mock_repo.return_value
     repo.head.commit.name_rev = "current"
     repo.refs = {}
 
-    ensure_repo("http://example.com/foo.git", directory_path, "demo")
+    ensure_repo("http://example.com/foo.git", tmp_path, "demo")
 
     mock_logger.warning.assert_called_once_with(
         "Target revision %r not found",
@@ -234,10 +307,10 @@ def test_existing_repo_unknown_revision(
     )
 
 
-def test_setup_scratch_fails_on_nonexistant_root(
-    nonexistant_path: Path,
+def test_setup_scratch_fails_on_nonexistent_root(
+    nonexistent_path: Path,
 ):
-    config = ScratchConfig(root=nonexistant_path, repositories=[])
+    config = ScratchConfig(root=nonexistent_path, repositories=[])
     with pytest.raises(KeyError):
         setup_scratch(config)
 
@@ -251,9 +324,9 @@ def test_setup_scratch_fails_on_non_directory_root(
 
 
 def test_setup_scratch_fails_on_non_sgid_root(
-    directory_path: Path,
+    tmp_path: Path,
 ):
-    config = ScratchConfig(root=directory_path, repositories=[], required_gid=1000)
+    config = ScratchConfig(root=tmp_path, repositories=[], required_gid=1000)
     with pytest.raises(PermissionError):
         setup_scratch(config)
 
@@ -357,6 +430,7 @@ def test_setup_scratch_iterates_repos(
                 directory_path_with_sgid / "foo",
                 directory_path_with_sgid / "bar",
                 timeout=120.0,
+                locked_repo=None,
             ),
         ]
     )
@@ -391,258 +465,3 @@ def test_setup_scratch_continues_after_failure(
         RuntimeError, match="Failed to clone", check=lambda e: str(e.__cause__) == "bar"
     ):
         setup_scratch(config)
-
-
-@pytest.fixture
-def config(directory_path_with_sgid: Path) -> ScratchConfig:
-    return ScratchConfig(
-        root=directory_path_with_sgid,
-        repositories=[
-            ScratchRepository(
-                name="foo",
-                remote_url="http://example.com/foo.git",
-            ),
-            ScratchRepository(
-                name="bar",
-                remote_url="http://example.com/bar.git",
-            ),
-        ],
-    )
-
-
-@patch("blueapi.cli.scratch.Repo")
-@patch("blueapi.cli.scratch._fetch_installed_packages_details")
-@patch("blueapi.cli.scratch._get_project_name_from_pyproject")
-def test_get_python_env_returns_correct_packages(
-    mock_get_project_name: Mock,
-    mock_fetch_installed_packages: Mock,
-    mock_repo: Mock,
-    directory_path_with_sgid: Path,
-    config: ScratchConfig,
-):
-    repo_path = directory_path_with_sgid / "foo"
-    repo_path.mkdir()
-    mock_repo_1 = Mock()
-    mock_repo_1.active_branch.name = "main"
-    mock_repo_1.is_dirty.return_value = False
-    mock_repo_1.remotes = [Mock(url="http://example.com/foo.git")]
-
-    repo_path = directory_path_with_sgid / "bar"
-    repo_path.mkdir()
-    mock_repo_2 = Mock()
-    type(mock_repo_2.active_branch).name = PropertyMock(side_effect=TypeError)
-    mock_repo_2.head.commit.hexsha = "adsad23123"
-    mock_repo_2.is_dirty.return_value = True
-    mock_repo_2.remotes = [Mock(url="http://example.com/bar.git")]
-
-    mock_repo.side_effect = [mock_repo_1, mock_repo_2]
-
-    mock_get_project_name.side_effect = ["foo-package", "bar-package"]
-    mock_fetch_installed_packages.return_value = [
-        PackageInfo(
-            name="package-01",
-            version="1.0.1",
-            location="/some/location",
-            is_dirty=False,
-        )
-    ]
-
-    response = get_python_environment(config)
-
-    assert response.installed_packages == [
-        PackageInfo(
-            name="bar-package",
-            version="http://example.com/bar.git @adsad23123",
-            location="",
-            is_dirty=True,
-            source=SourceInfo.SCRATCH,
-        ),
-        PackageInfo(
-            name="foo-package",
-            version="http://example.com/foo.git @main",
-            location="",
-            is_dirty=False,
-            source=SourceInfo.SCRATCH,
-        ),
-        PackageInfo(
-            name="package-01",
-            version="1.0.1",
-            location="/some/location",
-            is_dirty=False,
-            source=SourceInfo.PYPI,
-        ),
-    ]
-
-
-@patch("blueapi.cli.scratch.Repo")
-@patch("blueapi.cli.scratch._fetch_installed_packages_details")
-@patch("blueapi.cli.scratch._get_project_name_from_pyproject")
-def test_fetch_python_env_with_identical_packages(
-    mock_get_project_name: Mock,
-    mock_fetch_installed_packages: Mock,
-    mock_repo: Mock,
-    directory_path_with_sgid: Path,
-):
-    repo_path = directory_path_with_sgid / "foo"
-    repo_path.mkdir()
-    mock_repo_instance = Mock()
-    mock_repo_instance.active_branch.name = "main"
-    mock_repo_instance.is_dirty.return_value = False
-    mock_repo_instance.remotes = [Mock(url="http://example.com/foo.git")]
-
-    mock_repo.return_value = mock_repo_instance
-
-    mock_get_project_name.return_value = "foo-package"
-    mock_fetch_installed_packages.return_value = [
-        PackageInfo(
-            name="foo-package",
-            version="http://example.com/foo.git @main",
-            location="/some/location",
-            is_dirty=False,
-            source=SourceInfo.SCRATCH,
-        )
-    ]
-    config = ScratchConfig(
-        root=directory_path_with_sgid,
-        repositories=[
-            ScratchRepository(
-                name="foo",
-                remote_url="http://example.com/foo.git",
-            ),
-        ],
-    )
-    response = get_python_environment(config)
-
-    assert response.installed_packages == [
-        PackageInfo(
-            name="foo-package",
-            version="http://example.com/foo.git @main",
-            location="/some/location &&",
-            is_dirty=False,
-            source=SourceInfo.SCRATCH,
-        ),
-    ]
-
-
-@patch("blueapi.cli.scratch.importlib.metadata.distributions")
-def test_fetch_installed_packages_details_returns_correct_packages(mock_distributions):
-    mock_distribution = Mock()
-    mock_distribution.metadata = {"Name": "example-package"}
-    mock_distribution.version = "1.0.0"
-    mock_distribution.locate_file.return_value = Path("/example/location")
-    mock_distributions.return_value = [mock_distribution]
-
-    packages = _fetch_installed_packages_details()
-
-    assert len(packages) == 1
-    assert packages == [
-        PackageInfo(
-            name="example-package",
-            version="1.0.0",
-            location="/example/location",
-            is_dirty=False,
-        )
-    ]
-
-
-@patch("blueapi.cli.scratch.Repo")
-@patch("blueapi.cli.scratch._fetch_installed_packages_details")
-@patch("blueapi.cli.scratch._get_project_name_from_pyproject")
-def test_get_python_env_filters_by_name_and_source(
-    mock_get_project_name: Mock,
-    mock_fetch_installed_packages: Mock,
-    mock_repo: Mock,
-    directory_path_with_sgid: Path,
-):
-    # Setup for scratch source filtering
-    repo_path = directory_path_with_sgid / "foo"
-    repo_path.mkdir()
-    mock_repo_instance = Mock()
-    mock_repo_instance.active_branch.name = "main"
-    mock_repo_instance.is_dirty.return_value = False
-    mock_repo_instance.remotes = [Mock(url="http://example.com/foo.git")]
-    mock_repo.return_value = mock_repo_instance
-
-    mock_get_project_name.return_value = "foo-package"
-    mock_fetch_installed_packages.return_value = [
-        PackageInfo(
-            name="bar-package",
-            version="1.0.0",
-            location="/some/location",
-            is_dirty=False,
-            source=SourceInfo.PYPI,
-        )
-    ]
-    config = ScratchConfig(
-        root=directory_path_with_sgid,
-        repositories=[
-            ScratchRepository(
-                name="foo",
-                remote_url="http://example.com/foo.git",
-            ),
-        ],
-    )
-    # Test filtering by name
-    response_by_name = get_python_environment(config, name="foo-package")
-    assert response_by_name.installed_packages == [
-        PackageInfo(
-            name="foo-package",
-            version="http://example.com/foo.git @main",
-            location="",
-            is_dirty=False,
-            source=SourceInfo.SCRATCH,
-        )
-    ]
-
-    # Test filtering by source
-    response_by_source = get_python_environment(config, source=SourceInfo.SCRATCH)
-    assert response_by_source.installed_packages == [
-        PackageInfo(
-            name="foo-package",
-            version="http://example.com/foo.git @main",
-            location="",
-            is_dirty=False,
-            source=SourceInfo.SCRATCH,
-        )
-    ]
-
-
-@pytest.fixture
-def pyproject_file(directory_path: Path) -> Generator[Path]:
-    pyproject_path = directory_path / "pyproject.toml"
-    with pyproject_path.open("w") as f:
-        f.write(
-            """
-            [project]
-            name = "example-project"
-            """
-        )
-    yield pyproject_path
-    os.remove(pyproject_path)
-
-
-def test_get_project_name_from_pyproject_returns_name(pyproject_file: Path):
-    project_name = _get_project_name_from_pyproject(pyproject_file.parent)
-    assert project_name == "example-project"
-
-
-def test_get_project_name_from_pyproject_returns_empty_if_no_pyproject(
-    directory_path: Path,
-):
-    project_name = _get_project_name_from_pyproject(directory_path)
-    assert project_name == ""
-
-
-def test_get_project_name_from_pyproject_returns_empty_if_no_name_key(
-    directory_path: Path,
-):
-    pyproject_path = directory_path / "pyproject.toml"
-    with pyproject_path.open("w") as f:
-        f.write(
-            """
-            [project]
-            version = "1.0.0"
-            """
-        )
-    project_name = _get_project_name_from_pyproject(directory_path)
-    assert project_name == ""

@@ -1,5 +1,6 @@
 import inspect
 from collections.abc import Callable, Generator, Mapping
+from dataclasses import dataclass, field
 from typing import (
     Any,
     Protocol,
@@ -25,7 +26,7 @@ from bluesky.protocols import (
 )
 from bluesky.utils import Msg, MsgGenerator
 from ophyd_async.core import Device as AsyncDevice
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from blueapi.utils import BlueapiBaseModel
 
@@ -81,18 +82,16 @@ def is_bluesky_plan_generator(func: PlanGenerator) -> bool:
         return False
 
 
-class Plan(BlueapiBaseModel):
+@dataclass
+class Plan:
     """
     A plan that can be run
     """
 
-    name: str = Field(description="Referenceable name of the plan")
-    description: str | None = Field(
-        description="Description/docstring of the plan", default=None
-    )
-    model: type[BaseModel] = Field(
-        description="Validation model of the parameters for the plan"
-    )
+    name: str
+    model: type[BaseModel]
+    plan_function: PlanGenerator
+    description: str | None = None
 
 
 class DataEvent(BlueapiBaseModel):
@@ -132,3 +131,25 @@ class WatchableStatus(Status, Protocol):
         """
 
         ...
+
+
+@dataclass
+class BlueapiDevice:
+    """Wrapper around Device held in the context.
+    Also hold child device tree which is a nested dictionary and find_component
+    function to look up child devices."""
+
+    name: str
+    device: Device
+    parent: "BlueapiDevice | None" = field(default=None, repr=False, compare=False)
+    children: dict[str, "BlueapiDevice"] = field(default_factory=dict)
+
+    def find_component(self, addr: list[str]) -> Device | None:
+        dev = self.device
+        for name in addr:
+            dev = getattr(dev, name, None)
+            if dev is None:
+                return None
+            elif not is_bluesky_compatible_device(dev):
+                raise ValueError(f"Found {dev} but it is not a device")
+        return dev

@@ -1334,15 +1334,18 @@ class MoveInt(Movable[int]):
     def set(self, pos: int) -> Status:
         pass
 
+
 class MoveStr(Movable[str]): 
     @abstractmethod
     def set(self, pos: str)-> Status:
         pass
 
+
 class MoveAny(Movable[Any]): 
     @abstractmethod
     def set(self, pos: Any)-> Status:
         pass
+
 
 T = TypeVar('T')
 

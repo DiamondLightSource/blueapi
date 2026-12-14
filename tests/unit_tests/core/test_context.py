@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+from abc import abstractmethod
 import logging
 from dataclasses import dataclass, field
 from inspect import Parameter
 from pathlib import Path
 from types import ModuleType, NoneType
-from typing import Any, TypeVar, Union, get_args, get_type_hints
+from typing import Any, TypeVar, Union, get_args, get_type_hints, runtime_checkable
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -15,6 +16,7 @@ from bluesky.protocols import (
     Movable,
     Readable,
     Reading,
+    Status,
     Stoppable,
     SyncOrAsync,
 )
@@ -1328,27 +1330,30 @@ def test_token_url_set_for_tiled(
 
 
 class MoveInt(Movable[int]):
-    def set(self, pos: int):
+    @abstractmethod
+    def set(self, pos: int) -> Status:
         pass
 
-class MoveStr(Movable[str]):
-    def set(self, pos: str):
+class MoveStr(Movable[str]): 
+    @abstractmethod
+    def set(self, pos: str)-> Status:
         pass
 
-class MoveAny(Movable[Any]):
-    def set(self, pos: Any):
+class MoveAny(Movable[Any]): 
+    @abstractmethod
+    def set(self, pos: Any)-> Status:
         pass
 
 T = TypeVar('T')
 
 @pytest.mark.parametrize("dev,args,exp", [
-    (MoveInt(), (int,), True),
-    (MoveInt(), (Any,), True),
-    (MoveAny(), (int,), True),
-    (MoveAny(), (Any,), True),
-    (MoveAny(), (T,), True),
-    (MoveStr(), (int,), False),
-    (MoveInt(), (str,), False),
+    (MoveInt, (int,), True),
+    (MoveInt, (Any,), True),
+    (MoveAny, (int,), True),
+    (MoveAny, (Any,), True),
+    (MoveAny, (T,), True),
+    (MoveStr, (int,), False),
+    (MoveInt, (str,), False),
     ])
 def test_is_compatible_args(dev: Device, args: tuple[type,...] | None, exp: bool):
     assert is_compatible_args(dev, Movable, args) == exp

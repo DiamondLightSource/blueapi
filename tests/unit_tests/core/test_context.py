@@ -52,7 +52,7 @@ from blueapi.config import (
 )
 from blueapi.core import BlueskyContext, is_bluesky_compatible_device
 from blueapi.core.bluesky_types import BlueapiDevice
-from blueapi.core.context import generic_bounds, qualified_name
+from blueapi.core.context import generic_bounds, qualified_name, is_compatible, is_compatible_args
 from blueapi.core.protocols import DeviceConnectResult, DeviceManager
 from blueapi.utils.invalid_config_error import InvalidConfigError
 
@@ -1050,3 +1050,30 @@ def test_token_url_set_for_tiled(
         )
     )
     assert context.tiled_conf.authentication.token_url == oidc_config.token_endpoint  # type:ignore
+
+
+class MoveInt(Movable[int]):
+    def set(self, pos: int):
+        pass
+
+class MoveStr(Movable[str]):
+    def set(self, pos: str):
+        pass
+
+class MoveAny(Movable[Any]):
+    def set(self, pos: Any):
+        pass
+
+T = TypeVar('T')
+
+@pytest.mark.parametrize("dev,args,exp", [
+    (MoveInt(), (int,), True),
+    (MoveInt(), (Any,), True),
+    (MoveAny(), (int,), True),
+    (MoveAny(), (Any,), True),
+    (MoveAny(), (T,), True),
+    (MoveStr(), (int,), False),
+    (MoveInt(), (str,), False),
+    ])
+def test_is_compatible_args(dev: Device, args: tuple[type,...] | None, exp: bool):
+    assert is_compatible_args(dev, Movable, args) == exp

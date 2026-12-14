@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from abc import abstractmethod
 import logging
+from abc import abstractmethod
 from dataclasses import dataclass, field
 from inspect import Parameter
 from pathlib import Path
@@ -54,7 +54,11 @@ from blueapi.config import (
 )
 from blueapi.core import BlueskyContext, is_bluesky_compatible_device
 from blueapi.core.bluesky_types import BlueapiDevice
-from blueapi.core.context import generic_bounds, qualified_name, is_compatible, is_compatible_args
+from blueapi.core.context import (
+    generic_bounds,
+    is_compatible_args,
+    qualified_name,
+)
 from blueapi.core.protocols import DeviceConnectResult, DeviceManager
 from blueapi.utils.invalid_config_error import InvalidConfigError
 
@@ -1335,28 +1339,32 @@ class MoveInt(Movable[int]):
         pass
 
 
-class MoveStr(Movable[str]): 
+class MoveStr(Movable[str]):
     @abstractmethod
-    def set(self, pos: str)-> Status:
+    def set(self, pos: str) -> Status:
         pass
 
 
-class MoveAny(Movable[Any]): 
+class MoveAny(Movable[Any]):
     @abstractmethod
-    def set(self, pos: Any)-> Status:
+    def set(self, pos: Any) -> Status:
         pass
 
 
-T = TypeVar('T')
+T = TypeVar("T")
 
-@pytest.mark.parametrize("dev,args,exp", [
-    (MoveInt, (int,), True),
-    (MoveInt, (Any,), True),
-    (MoveAny, (int,), True),
-    (MoveAny, (Any,), True),
-    (MoveAny, (T,), True),
-    (MoveStr, (int,), False),
-    (MoveInt, (str,), False),
-    ])
-def test_is_compatible_args(dev: Device, args: tuple[type,...] | None, exp: bool):
+
+@pytest.mark.parametrize(
+    "dev,args,exp",
+    [
+        (MoveInt, (int,), True),
+        (MoveInt, (Any,), True),
+        (MoveAny, (int,), True),
+        (MoveAny, (Any,), True),
+        (MoveAny, (T,), True),
+        (MoveStr, (int,), False),
+        (MoveInt, (str,), False),
+    ],
+)
+def test_is_compatible_args(dev: Device, args: tuple[type, ...] | None, exp: bool):
     assert is_compatible_args(dev, Movable, args) == exp

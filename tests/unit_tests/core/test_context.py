@@ -322,7 +322,7 @@ class Table(Device):
         super().__init__(name=name)
 
 
-def test_register_children_registers_children_by_default(
+def test_register_device_registers_children_by_default(
     empty_context: BlueskyContext,
 ):
     table = Table(name="table")

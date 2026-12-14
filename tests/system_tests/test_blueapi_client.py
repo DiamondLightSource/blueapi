@@ -90,7 +90,7 @@ def test_login_caches_token(tmp_path: Path):
     token = tmp_path / "token"
     client = login(token, User.bob)
     assert token.exists()
-    assert client._rest.session_manager is not None
+    assert client._rest.token_source is not None
     assert client.state == WorkerState.IDLE
 
 
@@ -99,7 +99,7 @@ def test_logout_removes_token(tmp_path: Path):
     client = login(token, User.bob)
     client.logout()
     assert not token.exists()
-    assert client._rest.session_manager is None
+    assert client._rest.token_source is None
     with pytest.raises(UnauthorisedAccessError):
         _ = client.state
 

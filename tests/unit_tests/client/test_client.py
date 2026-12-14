@@ -27,6 +27,7 @@ from blueapi.client.rest import (
     BlueskyRequestError,
     ServiceUnavailableError,
 )
+from blueapi.client.session import SessionManager
 from blueapi.config import MissingStompConfigurationError, RestConfig
 from blueapi.core import DataEvent
 from blueapi.service.model import (
@@ -790,13 +791,13 @@ def test_client_login_no_oidc(
 
 
 def test_client_logout(mock_rest: Mock, client: BlueapiClient):
-    mock_session_manager = Mock()
-    mock_rest.session_manager = mock_session_manager
+    mock_session_manager = Mock(SessionManager)
+    mock_rest.token_source = mock_session_manager
 
     client.logout()
 
     mock_session_manager.logout.assert_called_once()
-    assert mock_rest.session_manager is None
+    assert mock_rest.token_source is None
 
 
 @pytest.mark.parametrize("event", [COMPLETE_EVENT, FAILED_EVENT])

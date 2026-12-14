@@ -322,7 +322,7 @@ class Table(Device):
         super().__init__(name=name)
 
 
-def test_register_children_registers_children_recursively(
+def test_register_device_registers_children_by_default(
     empty_context: BlueskyContext,
 ):
     table = Table(name="table")
@@ -356,6 +356,8 @@ def test_child_sharing_parent_name_is_skipped_and_warned_once(
 
     assert empty_context.devices["motor"].device is motor
     assert motor.user_readback not in empty_context.devices.values()
+    # motor.user_readback not registered in empty_context devices dict
+    # but is still a child of motor
     assert (
         empty_context.devices["motor"].children["user_readback"].device
         is motor.user_readback
@@ -454,20 +456,7 @@ def test_register_device_skips_unnamed_children(empty_context: BlueskyContext):
     empty_context.register_device(stage, name="stage")
 
     assert empty_context.devices.keys() == {"stage"}
-
-
-def test_register_device_registers_children_by_default(empty_context: BlueskyContext):
-    stage = Stage(name="stage")
-    empty_context.register_device(stage)
-    assert empty_context.devices.keys() == {
-        "stage",
-        "stage-x",
-        "stage-x-velocity",
-        "stage-x-position",
-        "stage-y",
-        "stage-y-velocity",
-        "stage-y-position",
-    }
+    assert empty_context.devices["stage"].children == {}  # no child devices
 
 
 def test_register_device_can_register_only_top_level_device(
@@ -480,6 +469,29 @@ def test_register_device_can_register_only_top_level_device(
     assert empty_context.devices.keys() == {
         "stage",
         "motor",
+    }
+
+
+def test_registering_child_and_parent_device_together_registers_one_set_of_devices(
+    empty_context: BlueskyContext,
+):
+    stage = Stage(name="stage")
+    load_device_managers_helper(
+        empty_context,
+        mod_a=StaticDeviceManager(devices={"stage": stage.x, "x": stage}),
+    )
+
+    assert (
+        empty_context.devices["stage-x"].parent is empty_context.devices["stage"]
+    )  # still a top-level device
+    assert empty_context.devices.keys() == {
+        "stage",
+        "stage-x",
+        "stage-y",
+        "stage-x-position",
+        "stage-x-velocity",
+        "stage-y-position",
+        "stage-y-velocity",
     }
 
 
@@ -674,7 +686,7 @@ def test_nested_tree_structure_of_devices(empty_context: BlueskyContext):
             "motor",
             motor,
             children={
-                # same name as the motor, so a tree-only node, not in ctx.devices
+                # same name as the motor, so only in tree, not in ctx.devices
                 "user_readback": BlueapiDevice("motor", motor.user_readback),
                 "velocity": BlueapiDevice("motor-velocity", motor.velocity),
                 "acceleration_time": BlueapiDevice(
@@ -693,6 +705,10 @@ def test_nested_tree_structure_of_devices(empty_context: BlueskyContext):
         if wrapped_device.parent is None
     }
     assert actual_tree == expected_tree
+    assert (
+        empty_context.devices["stage-x"] is empty_context.devices["stage"].children["x"]
+    )  # check that devices are not duplicated in the tree, they are just
+    # referenced from two places
 
 
 def test_child_device_usable_as_plan_argument(empty_context: BlueskyContext):

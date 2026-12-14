@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from inspect import Parameter
 from pathlib import Path
 from types import ModuleType, NoneType
-from typing import Any, TypeVar, Union, get_args, get_type_hints, runtime_checkable
+from typing import Any, TypeVar, Union, get_args, get_type_hints
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest

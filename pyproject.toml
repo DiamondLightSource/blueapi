@@ -126,6 +126,8 @@ filterwarnings = ["error", "ignore::DeprecationWarning"]
 testpaths = "docs src tests"
 asyncio_mode = "auto"
 [tool.coverage.run]
+# sys.monitoring (PEP 669) is much faster than the default ctrace core on 3.12+
+core = "sysmon"
 patch = ["subprocess"]
 data_file = "/tmp/blueapi.coverage"
 

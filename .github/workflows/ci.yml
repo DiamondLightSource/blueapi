@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - main
+      - switch-to-sysmon-for-coverage
     tags:
       - "*"
   pull_request:

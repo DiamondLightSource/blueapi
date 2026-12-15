@@ -222,8 +222,14 @@ def _write_openapi_docs_spec(app):
     schemas = spec.get("components", {}).get("schemas", {})
     for name, schema in schemas.items():
         schemas[name] = _break_self_references(schema, name)
+    content = yaml.safe_dump(spec, sort_keys=False)
+    # Only write changes, otherwise sphinx-autobuild would rebuild in a loop
+    if os.path.exists(dest):
+        with open(dest) as f:
+            if f.read() == content:
+                return
     with open(dest, "w") as f:
-        yaml.safe_dump(spec, f, sort_keys=False)
+        f.write(content)
 
 
 def setup(app):

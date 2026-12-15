@@ -9,7 +9,6 @@ from types import ModuleType, NoneType
 from typing import Any, TypeVar, Union, get_args, get_type_hints
 from unittest.mock import MagicMock, Mock, patch
 
-import bluesky.plan_stubs as bps
 import pytest
 import responses
 from bluesky.protocols import (

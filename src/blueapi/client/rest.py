@@ -18,7 +18,7 @@ from websockets.sync.client import connect
 
 from blueapi import __version__
 from blueapi.client.protocols import ClientObjectRef
-from blueapi.client.session import JWTAuth, SessionManager
+from blueapi.client.session import JWTAuth, TokenSource
 from blueapi.config import RestConfig
 from blueapi.core.bluesky_types import DataEvent
 from blueapi.service.model import (
@@ -202,16 +202,16 @@ def _response_json(response: requests.Response) -> Any:
 
 class BlueapiRestClient:
     _config: RestConfig
-    session_manager: SessionManager | None
+    token_source: TokenSource | None
     _pool: requests.Session
 
     def __init__(
         self,
         config: RestConfig | None = None,
-        session_manager: SessionManager | None = None,
+        token_source: TokenSource | None = None,
     ) -> None:
         self._config = config or RestConfig()
-        self.session_manager = session_manager
+        self.token_source = token_source
         self._pool = requests.Session()
 
     def get_plans(self) -> PlanResponse:
@@ -329,7 +329,7 @@ class BlueapiRestClient:
                 json=data,
                 params=params,
                 headers=headers,
-                auth=JWTAuth(self.session_manager),
+                auth=JWTAuth(self.token_source),
             )
         except requests.exceptions.ConnectionError as ce:
             raise ServiceUnavailableError() from ce
@@ -361,8 +361,8 @@ class BlueapiRestClient:
     ) -> Iterable[DataEvent | WorkerEvent | ProgressEvent]:
         url = self._config.ws_address.unicode_string().rstrip("/") + "/api/v2/run_plan"
         headers = get_context_propagator()
-        if self.session_manager:
-            auth = self.session_manager.get_valid_access_token()
+        if self.token_source:
+            auth = self.token_source.get_valid_access_token()
             headers["Authorization"] = f"Bearer {auth}"
         try:
             with connect(

@@ -93,7 +93,7 @@ class BlueapiClient(ClientProtocol):
             session_manager = SessionManager.from_cache(config.auth_token_path)
         except Exception:
             ...  # Swallow exceptions
-        rest = BlueapiRestClient(config.api, session_manager=session_manager)
+        rest = BlueapiRestClient(config.api, token_source=session_manager)
         if config.stomp.enabled:
             assert config.stomp.url.host is not None, "Stomp URL missing host"
             assert config.stomp.url.port is not None, "Stomp URL missing port"
@@ -664,11 +664,11 @@ class BlueapiClient(ClientProtocol):
                     oidc, cache_manager=SessionCacheManager(token_path)
                 )
                 auth.start_device_flow()
-                self._rest.session_manager = auth
+                self._rest.token_source = auth
             else:
                 print("Server is not configured to use authentication!")
 
     def logout(self):
-        if sm := self._rest.session_manager:
-            sm.logout()
-            self._rest.session_manager = None
+        if isinstance(self._rest.token_source, SessionManager):
+            self._rest.token_source.logout()
+            self._rest.token_source = None

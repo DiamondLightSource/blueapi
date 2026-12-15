@@ -217,6 +217,10 @@ def get_devices() -> list[DeviceModel]:
 
 def get_device(name: str) -> DeviceModel:
     """Retrieve device by name from the BlueskyContext"""
+    if entry := context().devices.get(name):
+        return DeviceModel.from_entry(entry)
+
+    # Not a registered name, may be a dotted address, e.g. "stage.x"
     if not (device := context().find_device(name)):
         raise KeyError(name)
 

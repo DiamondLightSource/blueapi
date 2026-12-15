@@ -201,6 +201,23 @@ def test_get_device(context_mock: MagicMock):
         assert interface.get_device("non_existing_device")
 
 
+@patch("blueapi.service.interface.context")
+def test_get_device_includes_children(context_mock: MagicMock):
+    context = BlueskyContext()
+    context.register_device(Motor("FOO:", name="my_axis"))
+    context_mock.return_value = context
+
+    [root] = interface.get_devices()
+    assert "velocity" in root.children
+
+    # user_readback shares the motor's name, the motor should be returned
+    assert interface.get_device("my_axis") == root
+    # Registered children can be retrieved by name
+    assert interface.get_device("my_axis-velocity") == root.children["velocity"]
+    # Dotted addresses are still supported
+    assert interface.get_device("my_axis.velocity") == root.children["velocity"]
+
+
 @pytest.mark.parametrize("args,kwargs", (([], {"repeats": 42}), ([42], {})))
 @patch("blueapi.service.interface.context")
 def test_submit_task(context_mock: MagicMock, args, kwargs):

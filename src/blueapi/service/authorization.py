@@ -63,7 +63,9 @@ class OpaClient:
 
     async def require_submit_task(self, instrument_session: str, token: str):
         if not (match := INSTRUMENT_SESSION_RE.match(instrument_session)):
-            raise ValueError("Invalid instrument session")
+            raise HTTPException(
+                status_code=HTTP_403_FORBIDDEN, detail="Invalid instrument session"
+            )
 
         if not await self._call_opa(
             self._config.submit_task_check,

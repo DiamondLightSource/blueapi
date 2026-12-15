@@ -12,6 +12,7 @@ from bluesky.utils import MsgGenerator
 from bluesky_stomp.messaging import StompClient
 from fastapi import status
 from ophyd_async.epics.motor import Motor
+from ophyd_async.sim import PatternGenerator, SimStage
 from pydantic import HttpUrl, SecretStr
 from pytest_httpx import HTTPXMock
 from stomp.connect import StompConnection11 as Connection
@@ -216,6 +217,17 @@ def test_get_device_includes_children(context_mock: MagicMock):
     assert interface.get_device("my_axis-velocity") == root.children["velocity"]
     # Dotted addresses are still supported
     assert interface.get_device("my_axis.velocity") == root.children["velocity"]
+
+
+@patch("blueapi.service.interface.context")
+def test_get_device_by_path_includes_children(context_mock: MagicMock):
+    context = BlueskyContext()
+    context.register_device(SimStage(PatternGenerator(), name="stage"))
+    context_mock.return_value = context
+
+    x = interface.get_device("stage.x")
+    assert "velocity" in x.children
+    assert x == interface.get_device("stage-x")
 
 
 @pytest.mark.parametrize("args,kwargs", (([], {"repeats": 42}), ([42], {})))

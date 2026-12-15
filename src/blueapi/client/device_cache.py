@@ -37,9 +37,7 @@ class DeviceCache:
             return dev
         try:
             model = self._rest.get_device(name)
-            device = DeviceRef(name=name, cache=self, model=model)
-            self._cache[name] = device
-            return device
+            return self._add_device(name, model)
         except NotFoundError as e:
             raise AttributeError(f"No device named '{name}' available") from e
 
@@ -62,6 +60,9 @@ class DeviceCache:
     ) -> "DeviceRef":
         ref = DeviceRef(name=name, cache=self, model=model, parent=parent)
         self._cache[name] = ref
+        # Children can also be looked up by their registered name, e.g. "stage-x".
+        # Keep the first as a motor's user_readback has the same name as the motor
+        self._cache.setdefault(model.name, ref)
         for attr, child in model.children.items():
             ref.children[attr] = self._add_device(name + "." + attr, child, parent=ref)
 

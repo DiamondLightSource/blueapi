@@ -3,6 +3,7 @@ from collections.abc import Mapping
 from inspect import Parameter, signature
 from typing import Any, Self, TypedDict
 
+from bluesky.run_engine import RunEngineResult
 from pydantic import Field, ValidationError
 
 from blueapi.core import BlueskyContext
@@ -110,7 +111,12 @@ class Task(BlueapiBaseModel):
 
         return args, kwargs
 
-    def do_task(self, ctx: BlueskyContext) -> None:
+    def do_task(self, ctx: BlueskyContext) -> RunEngineResult | tuple[str, ...]:
+        """
+        Run the plan. Returns what the RunEngine returns, the same as when a paused
+        plan is resumed, so the worker can handle both the same way.
+        Raises RunEngineInterrupted if the plan is paused, aborted or stopped.
+        """
         LOGGER.info(
             f"Asked to run plan {self.name} with {self.params} and "
             f"metadata {self.metadata} for all runs"
@@ -118,11 +124,7 @@ class Task(BlueapiBaseModel):
         plan = ctx.plans[self.name].plan_function
         prepared_args, prepared_kwargs = self.prepare_params(ctx)
         ctx.run_engine.md.update(self.metadata)
-        result = ctx.run_engine(plan(*prepared_args, **prepared_kwargs))
-        if isinstance(result, tuple):  # pragma: no cover
-            # this is never true if the run_engine is configured correctly
-            return None
-        return result.plan_result
+        return ctx.run_engine(plan(*prepared_args, **prepared_kwargs))
 
 
 class InvalidTaskParameter(TypedDict):

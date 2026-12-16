@@ -1,12 +1,12 @@
 import itertools
 import logging
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import Future
 from contextlib import suppress
 from functools import cached_property
 from pathlib import Path
-from typing import Self
+from typing import Any, Self
 
 from bluesky_stomp.messaging import MessageContext, StompClient
 from bluesky_stomp.models import Broker
@@ -42,7 +42,7 @@ from blueapi.worker.task_worker import TrackableTask
 
 from .device_cache import DeviceCache
 from .event_bus import AnyEvent, EventBusClient, OnAnyEvent
-from .plan_cache import PlanCache
+from .plan_cache import PlanCache, add_wrapper
 from .protocols import ClientProtocol
 from .rest import (
     BlueapiRestClient,
@@ -126,6 +126,39 @@ class BlueapiClient(ClientProtocol):
     @start_as_current_span(TRACER)
     def devices(self) -> DeviceCache:
         return DeviceCache(self._rest)
+
+    def wrap_plan(
+        self, plan_name: str, *, name: str | None = None
+    ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        """
+        Register a client-side wrapper for a plan on the server, e.g. to accept
+        friendlier arguments. The wrapper is called with the server plan followed
+        by the arguments it was called with::
+
+            @bc.wrap_plan("count")
+            def count(plan: Plan, *detectors, num: int = 1):
+                # Its docstring is used as the help text
+                return plan(detectors=list(detectors), num=num)
+
+            bc.plans.count(bc.devices.det1, bc.devices.det2, num=3)
+
+        Args:
+            plan_name: The plan on the server to wrap
+            name: The name to make the wrapper available as in `plans`. Defaults
+                to ``plan_name``, replacing the plain plan.
+
+        Raises:
+            AttributeError: If the server has no plan called ``plan_name``
+        """
+        # Checked now rather than when decorating, so typos fail immediately
+        if plan_name not in self.plans:
+            raise AttributeError(f"No plan named '{plan_name}' available")
+
+        def decorator(wrapper: Callable[..., Any]) -> Callable[..., Any]:
+            add_wrapper(self.plans, plan_name, wrapper, name)
+            return wrapper
+
+        return decorator
 
     @property
     def instrument_session(self) -> str:

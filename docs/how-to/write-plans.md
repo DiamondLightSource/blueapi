@@ -46,6 +46,37 @@ Then in your plan module:
 > In order for this to work, the `MyDeviceComposite` needs to be made available to blueapi by importing it into the `planFunctions` module where it's needed. Factories for the individual devices within the composite also need to be available in the relevant beamline device module.
 
 
+## Generic plans
+
+Plans that work with any device of a protocol, such as setting a `Movable` to a value,
+should link the device and the value with a `TypeVar`:
+
+```python
+from typing import TypeVar
+
+from bluesky.protocols import Movable
+
+T = TypeVar("T")
+
+
+def set_absolute(movable: Movable[T], value: T) -> MsgGenerator: ...
+
+
+def move(moves: Mapping[Movable[T], T]) -> MsgGenerator: ...
+```
+
+Values arrive at the server as JSON, so on their own an enum arrives as a `str` and a
+pydantic model as a `dict`. When a plan is linked like this, blueapi works out `T` from
+the device that is passed and converts the value to that type before the plan runs. For
+example, a device declared as `Movable[Pol]` gets a `Pol` rather than the string
+`"lh"`, and an invalid value is rejected before anything moves. In a mapping like
+`moves` above, each value is checked against its own device.
+
+The device must declare the type it accepts, either in its class
+(`class Polarisation(StandardReadable, Locatable[Pol])`) or when it is created
+(`Detector[LensMode](...)`). Parameters annotated with `Any`, or a bare `Movable` that
+does not use the `TypeVar`, are left as sent.
+
 ## Injecting Metadata
 
 The bluesky event model allows for rich structured metadata to be attached to a scan. To enable this to be used consistently, blueapi encourages a standard form.

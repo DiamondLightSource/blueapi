@@ -1163,3 +1163,76 @@ def test_string_default_is_not_treated_as_device_injection():
     # by mistake as the default plan value. The kwargs is provided by pydantic model
     # from schema.
     assert kwargs == {"arg": "primary"}
+
+
+class MoveTarget(pydantic.BaseModel):
+    value1: int
+
+
+class ModelDevice(Movable[MoveTarget]):
+    def __init__(self) -> None:
+        self.name = "model_device"
+        self.value: MoveTarget | None = None
+
+    def set(self, value: MoveTarget) -> Status:
+        async def set_value():
+            self.value = value
+
+        return AsyncStatus(set_value())
+
+
+def test_generic_set_plan_infers_type_from_device(context: BlueskyContext) -> None:
+    device = ModelDevice()
+    context.register_device(device)
+
+    task = Task(
+        name="set_absolute",
+        params={"movable": "model_device", "value": {"value1": 1}},
+    )
+    task.do_task(context)
+
+    assert type(device.value) is MoveTarget
+    assert device.value == MoveTarget(value1=1)
+
+
+def test_generic_set_plan_rejects_value_not_matching_device(
+    context: BlueskyContext,
+) -> None:
+    context.register_device(ModelDevice())
+
+    task = Task(
+        name="set_absolute",
+        params={"movable": "model_device", "value": {"wrong": 1}},
+    )
+
+    with pytest.raises(TaskParameterError):
+        task.prepare_params(context)
+
+
+def test_move_validates_each_value_against_its_own_device(
+    context: BlueskyContext, fake_device: FakeDevice
+) -> None:
+    device = ModelDevice()
+    context.register_device(device)
+
+    task = Task(
+        name="move",
+        params={"moves": {"fake_device": "4", "model_device": {"value1": 1}}},
+    )
+    moves = task.prepare_params(context)[1]["moves"]
+
+    assert moves == {fake_device: 4.0, device: MoveTarget(value1=1)}
+    assert type(moves[device]) is MoveTarget
+
+
+def test_move_rejects_value_not_matching_its_device(context: BlueskyContext) -> None:
+    context.register_device(ModelDevice())
+
+    task = Task(
+        name="move",
+        params={"moves": {"fake_device": 4.0, "model_device": {"wrong": 1}}},
+    )
+
+    with pytest.raises(TaskParameterError) as e:
+        task.prepare_params(context)
+    assert e.value.errors[0]["loc"][:2] == ("moves", "model_device")

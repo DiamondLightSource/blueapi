@@ -1,14 +1,37 @@
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from inspect import Parameter, signature
-from typing import Any, Self, TypedDict
+from typing import Any, Self, TypedDict, get_type_hints
 
 from pydantic import Field, ValidationError
 
 from blueapi.core import BlueskyContext
 from blueapi.utils import BlueapiBaseModel
+from blueapi.utils.typevar_inference import validate_with_inferred_types
 
 LOGGER = logging.getLogger(__name__)
+
+
+def _plain_parameter_annotations(function: Callable[..., Any]) -> dict[str, Any]:
+    """
+    Annotations of parameters taking a single value, for TypeVar inference.
+
+    *args and **kwargs are left out because their annotations describe each
+    element, while the value passed is the whole tuple or dict. For example, in
+    ``f(movable: Movable[T], *values: T)``, ``T`` is inferred as ``float`` from
+    the device, so ``(1.0, 2.0)`` would be validated as a single ``float`` and
+    rejected. Left out, they keep the values pydantic has already validated.
+    """
+    try:
+        hints = get_type_hints(function)
+    except Exception:  # e.g. unresolvable forward references
+        return {}
+    return {
+        name: hints[name]
+        for name, parameter in signature(function).parameters.items()
+        if name in hints
+        and parameter.kind not in (Parameter.VAR_POSITIONAL, Parameter.VAR_KEYWORD)
+    }
 
 
 class Task(BlueapiBaseModel):
@@ -66,7 +89,10 @@ class Task(BlueapiBaseModel):
         Bind the task's supplied arguments to the plan's signature, then validate
         them using the plan's Pydantic model. This also resolves injected device
         names to the corresponding devices in the context and applies parameter
-        defaults defined by the model.
+        defaults defined by the model. TypeVars in the plan's annotations are then
+        inferred from the devices passed (see blueapi.utils.typevar_inference), so
+        e.g. ``value: T`` is validated against the type ``movable: Movable[T]``
+        accepts.
 
         Construct the positional and keyword arguments according to the plan's
         parameter kinds, ensuring that positional-only, variadic, and
@@ -86,12 +112,17 @@ class Task(BlueapiBaseModel):
         bound = sig.bind_partial(*self.args, **self.params)
 
         validated = plan.model.model_validate(bound.arguments)
+        values = {name: getattr(validated, name) for name in sig.parameters}
+        # e.g. set_absolute(movable: Movable[T], value: T): bind T from the device
+        values |= validate_with_inferred_types(
+            _plain_parameter_annotations(plan.plan_function), values
+        )
 
         args: list[Any] = []
         kwargs: dict[str, Any] = {}
 
         for name, parameter in sig.parameters.items():
-            value = getattr(validated, name)
+            value = values[name]
 
             match parameter.kind:
                 case Parameter.POSITIONAL_ONLY:

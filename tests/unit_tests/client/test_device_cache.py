@@ -36,7 +36,7 @@ def test_device_cache_repr(client):
     assert repr(client.devices) == "DeviceCache(2 devices)"
 
 
-def test_bracket_access_with_same_named_child():
+def test_device_keeps_name_shared_with_child():
     readback = DeviceModel(name="my_axis", protocols=[])
     axis = DeviceModel(
         name="my_axis", protocols=[], children={"user_readback": readback}
@@ -46,7 +46,7 @@ def test_bracket_access_with_same_named_child():
     cache = DeviceCache(rest)
 
     assert cache["my_axis"] is cache.my_axis
-    assert cache["my_axis.user_readback"] is cache.my_axis.user_readback
+    assert cache.my_axis.user_readback.name == "my_axis.user_readback"
 
 
 def test_device_repr():
@@ -72,15 +72,33 @@ def _cache_of(*devices: DeviceModel) -> tuple[DeviceCache, Mock]:
     return DeviceCache(rest), rest
 
 
-def test_child_is_cached_by_registered_name_and_path():
+def test_child_is_cached_by_registered_name():
     x = _device("stage-x", user_readback=_device("stage-x"))
     cache, rest = _cache_of(_device("stage", x=x))
 
     assert cache.stage.x.name == "stage.x"
     assert cache["stage-x"] is cache.stage.x
-    assert cache["stage.x"] is cache.stage.x
-    assert cache["stage.x.user_readback"] is cache.stage.x.user_readback
+    assert cache.stage.x.user_readback.name == "stage.x.user_readback"
     rest.get_device.assert_not_called()
+
+
+def test_path_is_fetched_from_server():
+    x = _device("stage-x")
+    cache, rest = _cache_of(_device("stage", x=x))
+    rest.get_device.return_value = x
+
+    assert cache["stage.x"].name == "stage.x"
+    rest.get_device.assert_called_once_with("stage.x")
+
+
+def test_unlisted_child_is_only_fetched_once():
+    # The server does not list the components of ophyd devices
+    cache, rest = _cache_of(_device("slits"))
+    rest.get_device.return_value = _device("slits_gap")
+
+    assert cache.slits.gap.name == "slits.gap"
+    assert cache.slits["gap"] is cache.slits.gap
+    rest.get_device.assert_called_once_with("slits.gap")
 
 
 def test_child_does_not_take_name_of_later_root():

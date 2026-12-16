@@ -15,6 +15,8 @@ class DeviceCache:
             for model in rest.get_devices().devices
         ]
         for root in self._roots:
+            # Root devices take priority over children with the same name
+            self._cache[root.name] = root
             if root.name.startswith("_"):
                 continue
             setattr(self, root.name, root)
@@ -54,8 +56,6 @@ class DeviceCache:
         return f"DeviceCache({len(self._roots)} devices)"
 
     def _register(self, ref: "DeviceRef"):
-        self._cache[ref.name] = ref
-        # Devices can also be looked up by their registered name, e.g. "stage-x".
         # Keep the first as a motor's user_readback has the same name as the motor
         self._cache.setdefault(ref.model.name, ref)
 
@@ -98,10 +98,10 @@ class DeviceRef(ClientObjectRef):
     def __getitem__(self, key: str | int) -> "DeviceRef":
         # Keys are always strings in the JSON from the server, even for a DeviceVector
         name = str(key)
-        try:
-            return self.children[name]
-        except KeyError:
-            return self._cache[f"{self.name}.{name}"]
+        if name not in self.children:
+            # The server does not list the components of ophyd devices
+            self.children[name] = self._cache[f"{self.name}.{name}"]
+        return self.children[name]
 
     def __iter__(self):
         return iter(self.children.values())

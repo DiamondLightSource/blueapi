@@ -209,7 +209,7 @@ def get_plan(name: str) -> PlanModel:
 def get_devices() -> list[DeviceModel]:
     """Get all available root devices from BlueskyContext"""
     return [
-        DeviceModel.from_entry(entry)
+        DeviceModel.from_device(entry.device)
         for entry in context().devices.values()
         if entry.parent is None
     ]
@@ -217,10 +217,10 @@ def get_devices() -> list[DeviceModel]:
 
 def get_device(name: str) -> DeviceModel:
     """Retrieve device by name from the BlueskyContext"""
-    if not (entry := context().find_entry(name)):
+    if not (device := context().find_device(name)):
         raise KeyError(name)
 
-    return DeviceModel.from_entry(entry)
+    return DeviceModel.from_device(device)
 
 
 def submit_task(

@@ -144,17 +144,12 @@ class BlueapiDevice:
     parent: "BlueapiDevice | None" = field(default=None, repr=False, compare=False)
     children: dict[str, "BlueapiDevice"] = field(default_factory=dict)
 
-    def find_component(self, addr: list[str]) -> "BlueapiDevice | None":
-        entry = self
+    def find_component(self, addr: list[str]) -> Device | None:
+        dev = self.device
         for name in addr:
-            if child := entry.children.get(name):
-                entry = child
-                continue
-            # Not all children are in the tree, e.g. those of non ophyd-async devices
-            dev = getattr(entry.device, name, None)
+            dev = getattr(dev, name, None)
             if dev is None:
                 return None
             elif not is_bluesky_compatible_device(dev):
                 raise ValueError(f"Found {dev} but it is not a device")
-            entry = BlueapiDevice(getattr(dev, "name", name), dev)
-        return entry
+        return dev

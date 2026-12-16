@@ -186,16 +186,8 @@ class BlueskyContext:
             Optional[Device]: _description_
         """
 
-        entry = self.find_entry(addr)
-        return entry.device if entry else None
-
-    def find_entry(self, addr: str | list[str]) -> BlueapiDevice | None:
-        """
-        Find the entry for a device, including its children. See find_device.
-        """
-
         if isinstance(addr, str):
-            addr = addr.split(".")
+            return self.find_device(addr.split("."))
 
         head, *tail = addr
         if entry := self.devices.get(head):

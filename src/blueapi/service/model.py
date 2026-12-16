@@ -4,12 +4,12 @@ from enum import StrEnum
 from typing import Annotated, Any
 
 from bluesky.protocols import HasName
+from ophyd_async.core import Device as AsyncDevice
 from pydantic import Field
 from pydantic.json_schema import SkipJsonSchema
 
 from blueapi.config import OIDCConfig
 from blueapi.core import BLUESKY_PROTOCOLS, Device, Plan
-from blueapi.core.bluesky_types import BlueapiDevice
 from blueapi.core.context import generic_bounds
 from blueapi.utils import BlueapiBaseModel
 from blueapi.worker import WorkerState
@@ -44,21 +44,11 @@ class DeviceModel(BlueapiBaseModel):
     @classmethod
     def from_device(cls, device: Device) -> "DeviceModel":
         name = device.name if isinstance(device, HasName) else _UNKNOWN_NAME
-        return cls(name=name, protocols=list(_protocol_info(device)))
-
-    @classmethod
-    def from_entry(cls, entry: BlueapiDevice) -> "DeviceModel":
-        """build model from a device tree entry and including its children nested"""
-        name = entry.name
-        protocols = list(_protocol_info(entry.device))
-        children = {}
-        for attr, child in entry.children.items():
-            children[attr] = cls.from_entry(child)
-
+        children = device.children() if isinstance(device, AsyncDevice) else ()
         return cls(
             name=name,
-            protocols=protocols,
-            children=children,
+            protocols=list(_protocol_info(device)),
+            children={attr: cls.from_device(child) for attr, child in children},
         )
 
 

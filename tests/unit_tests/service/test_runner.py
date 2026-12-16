@@ -1,3 +1,4 @@
+import pickle
 import uuid
 from collections.abc import Callable
 from multiprocessing import Pipe
@@ -174,6 +175,21 @@ def test_function_not_findable_on_subprocess():
 def test_module_not_findable_on_subprocess():
     with pytest.raises(ModuleNotFoundError):
         import_and_run_function("unknown", "unknown", None, {})
+
+
+def test_unpicklable_worker_error_becomes_picklable_rpc_error(tmp_path, monkeypatch):
+    module = tmp_path / "invalid_pydantic_plan_module.py"
+    module.write_text(
+        "from pydantic import BaseModel\n\nclass Demo(BaseModel):\n    foo = int\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    with pytest.raises(RpcError, match="PydanticUserError") as exc_info:
+        import_and_run_function(module.stem, "unknown", None, {})
+
+    unpickled = pickle.loads(pickle.dumps(exc_info.value))
+    assert isinstance(unpickled, RpcError)
+    assert "PydanticUserError" in str(unpickled)
 
 
 def run_rpc_function(

@@ -1,6 +1,7 @@
 import asyncio
 import inspect
 import logging
+import pickle
 import signal
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -214,6 +215,27 @@ def import_and_run_function[T](
     *args: Any,
     **kwargs: Any,
 ) -> T:
+    try:
+        return _import_and_run_function(
+            module_name, function_name, expected_type, carrier, *args, **kwargs
+        )
+    except Exception as e:
+        if _can_be_unpickled(e):
+            raise
+        # Exceptions raised in the worker must survive pickling on the way back
+        # to the parent process, or the pool's result handler dies and the
+        # caller waits forever.
+        raise RpcError(_safe_exception_message(e)) from None
+
+
+def _import_and_run_function[T](
+    module_name: str,
+    function_name: str,
+    expected_type: type[T] | None,
+    carrier: dict[str, Any] | None,
+    *args: Any,
+    **kwargs: Any,
+) -> T:
     if carrier:
         ctx = get_global_textmap().extract(carrier)
         attach(ctx)
@@ -223,6 +245,14 @@ def import_and_run_function[T](
     )
     value = func(*args, **kwargs)
     return _valid_return(value, expected_type)
+
+
+def _can_be_unpickled(e: Exception) -> bool:
+    try:
+        pickle.loads(pickle.dumps(e))
+    except Exception:
+        return False
+    return True
 
 
 def _valid_return[T](value: Any, expected_type: type[T] | None = None) -> T:

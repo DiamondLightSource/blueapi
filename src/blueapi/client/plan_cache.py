@@ -112,13 +112,20 @@ class Plan:
         required = set(self.required)
 
         def _format_arg(name: str, info: dict[str, Any]) -> str:
+            match info.get("kind"):
+                case "var_positional":
+                    return f"*{name}: {_pretty_type(info.get('items', {}))}"
+                case "var_keyword":
+                    # additionalProperties is true rather than a schema for Any
+                    values = info.get("additionalProperties")
+                    if not isinstance(values, dict):
+                        values = {}
+                    return f"**{name}: {_pretty_type(values)}"
             typ = _pretty_type(info)
-            default = info.get("default")
-
             if name in required:
                 return f"{name}: {typ}"
-            if default := info.get("default"):
-                return f"{name}: {typ} = {default!r}"
+            if info.get("default") is not None:  # Not falsy, so False and 0 show
+                return f"{name}: {typ} = {info['default']!r}"
             return f"{name}: {typ} | None = None"
 
         args = [_format_arg(name, info) for name, info in self.properties.items()]

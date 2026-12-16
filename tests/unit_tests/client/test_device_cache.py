@@ -3,7 +3,6 @@ from unittest.mock import MagicMock, Mock
 import pytest
 
 from blueapi.client.device_cache import DeviceCache, DeviceRef
-from blueapi.client.rest import NotFoundError
 from blueapi.service.model import DeviceModel, DeviceResponse
 
 
@@ -91,16 +90,6 @@ def test_path_is_fetched_from_server():
     rest.get_device.assert_called_once_with("stage.x")
 
 
-def test_unlisted_child_is_only_fetched_once():
-    # The server does not list the components of ophyd devices
-    cache, rest = _cache_of(_device("slits"))
-    rest.get_device.return_value = _device("slits_gap")
-
-    assert cache.slits.gap.name == "slits.gap"
-    assert cache.slits["gap"] is cache.slits.gap
-    rest.get_device.assert_called_once_with("slits.gap")
-
-
 def test_child_does_not_take_name_of_later_root():
     cache, _ = _cache_of(_device("stage", x=_device("other")), _device("other"))
 
@@ -127,12 +116,13 @@ def test_vector_children_are_accessed_by_index():
     rest.get_device.assert_not_called()
 
 
-def test_missing_index_raises_error():
+def test_missing_child_raises_error_without_request():
     cache, rest = _cache_of(_device("vector", **{"1": _device("vector-1")}))
-    rest.get_device.side_effect = NotFoundError()
 
     with pytest.raises(AttributeError, match="vector.2"):
         _ = cache.vector[2]
+    assert not hasattr(cache.vector, "missing")
+    rest.get_device.assert_not_called()
 
 
 def test_iterating_over_device_gives_children():

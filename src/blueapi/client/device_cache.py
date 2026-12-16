@@ -99,8 +99,7 @@ class DeviceRef(ClientObjectRef):
         # Keys are always strings in the JSON from the server, even for a DeviceVector
         name = str(key)
         if name not in self.children:
-            # The server does not list the components of ophyd devices
-            self.children[name] = self._cache[f"{self.name}.{name}"]
+            raise AttributeError(f"No device named '{self.name}.{name}' available")
         return self.children[name]
 
     def __iter__(self):

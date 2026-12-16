@@ -73,7 +73,8 @@ class DeviceRef(ClientObjectRef):
     """Reference to a device exposed by Blueapi.
 
     Child devices can be accessed using attribute-style access, for example
-    ``devices.my_device.child``.
+    ``devices.my_device.child``. Children of a ``DeviceVector`` can be accessed by
+    index, for example ``devices.my_vector[1]``.
     """
 
     name: str
@@ -98,10 +99,18 @@ class DeviceRef(ClientObjectRef):
     def __getattr__(self, name: str) -> "DeviceRef":
         if name.startswith("_"):
             raise AttributeError(f"No child device named {name}")
+        return self[name]
+
+    def __getitem__(self, key: str | int) -> "DeviceRef":
+        # Keys are always strings in the JSON from the server, even for a DeviceVector
+        name = str(key)
         try:
             return self.children[name]
         except KeyError:
             return self._cache[f"{self.name}.{name}"]
+
+    def __iter__(self):
+        return iter(self.children.values())
 
     def __dir__(self):
         return [*super().__dir__(), *self.children]

@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, Mock
 import pytest
 
 from blueapi.client.device_cache import DeviceCache, DeviceRef
+from blueapi.client.rest import NotFoundError
 from blueapi.service.model import DeviceModel, DeviceResponse
 
 
@@ -120,3 +121,29 @@ def test_fetched_device_includes_children():
     assert stage.x.name == "stage.x"
     assert stage.x.parent is stage
     rest.get_device.assert_called_once_with("stage")
+
+
+def test_vector_children_are_accessed_by_index():
+    axis = _device("bank-axes-2", position=_device("bank-axes-2-position"))
+    cache, rest = _cache_of(_device("bank", axes=_device("bank-axes", **{"2": axis})))
+
+    axes = cache.bank.axes
+    assert axes[2] is axes["2"]
+    assert axes[2].position.name == "bank.axes.2.position"
+    rest.get_device.assert_not_called()
+
+
+def test_missing_index_raises_error():
+    cache, rest = _cache_of(_device("vector", **{"1": _device("vector-1")}))
+    rest.get_device.side_effect = NotFoundError()
+
+    with pytest.raises(AttributeError, match="vector.2"):
+        _ = cache.vector[2]
+
+
+def test_iterating_over_device_gives_children():
+    cache, _ = _cache_of(
+        _device("vector", **{"1": _device("vector-1"), "2": _device("vector-2")})
+    )
+    vector = cache.vector
+    assert list(vector) == [vector[1], vector[2]]

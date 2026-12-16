@@ -173,3 +173,104 @@ def test_plan_invalid_param_mapping():
     with pytest.raises(TypeError, match="foo is not valid"):
         plan(1, 2, foo="bar")
     client.run_task.assert_called_once()
+
+
+def test_plan_repr_shows_var_positional_and_var_keyword(client):
+    plan = Plan(
+        "foo",
+        PlanModel(
+            name="foo",
+            schema={
+                "properties": {
+                    "args": {
+                        "items": {"type": "number"},
+                        "type": "array",
+                        "kind": "var_positional",
+                    },
+                    "kwargs": {
+                        "additionalProperties": {"type": "integer"},
+                        "type": "object",
+                        "kind": "var_keyword",
+                    },
+                },
+                "required": [],
+            },
+        ),
+        client,
+    )
+    assert repr(plan) == "foo(*args: float, **kwargs: int)"
+
+
+def test_plan_repr_shows_any_var_keyword(client):
+    # The schema of **kwargs: Any has additionalProperties true, not a schema
+    plan = Plan(
+        "foo",
+        PlanModel(
+            name="foo",
+            schema={
+                "properties": {
+                    "kwargs": {
+                        "additionalProperties": True,
+                        "type": "object",
+                        "kind": "var_keyword",
+                    },
+                },
+                "required": [],
+            },
+        ),
+        client,
+    )
+    assert repr(plan) == "foo(**kwargs: Any)"
+
+
+def test_plan_repr_shows_parameters_around_var_positional(client):
+    # As for foo(x: int, *args: float, y: str = "a", **kwargs: int)
+    plan = Plan(
+        "foo",
+        PlanModel(
+            name="foo",
+            schema={
+                "properties": {
+                    "x": {"type": "integer"},
+                    "args": {
+                        "items": {"type": "number"},
+                        "type": "array",
+                        "kind": "var_positional",
+                    },
+                    "y": {"type": "string", "default": "a"},
+                    "kwargs": {
+                        "additionalProperties": {"type": "integer"},
+                        "type": "object",
+                        "kind": "var_keyword",
+                    },
+                },
+                "required": ["x"],
+            },
+        ),
+        client,
+    )
+    assert repr(plan) == dedent("""\
+        foo(
+            x: int,
+            *args: float,
+            y: str = 'a',
+            **kwargs: int
+        )""")
+
+
+def test_plan_repr_shows_falsy_defaults(client):
+    plan = Plan(
+        "foo",
+        PlanModel(
+            name="foo",
+            schema={
+                "properties": {
+                    "wait": {"type": "boolean", "default": False},
+                    "num": {"type": "integer", "default": 0},
+                },
+                "required": [],
+            },
+        ),
+        client,
+    )
+    assert repr(plan) == "foo(wait: bool = False, num: int = 0)"

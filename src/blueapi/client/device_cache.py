@@ -11,7 +11,8 @@ class DeviceCache:
         self._rest = rest
         self._cache = {}
         self._roots = [
-            self._add_device(model.name, model) for model in rest.get_devices().devices
+            DeviceRef(name=model.name, cache=self, model=model)
+            for model in rest.get_devices().devices
         ]
         for root in self._roots:
             if root.name.startswith("_"):
@@ -37,7 +38,7 @@ class DeviceCache:
             return dev
         try:
             model = self._rest.get_device(name)
-            return self._add_device(name, model)
+            return DeviceRef(name=name, cache=self, model=model)
         except NotFoundError as e:
             raise AttributeError(f"No device named '{name}' available") from e
 
@@ -52,21 +53,11 @@ class DeviceCache:
     def __repr__(self) -> str:
         return f"DeviceCache({len(self._roots)} devices)"
 
-    def _add_device(
-        self,
-        name: str,
-        model: DeviceModel,
-        parent: "DeviceRef | None" = None,
-    ) -> "DeviceRef":
-        ref = DeviceRef(name=name, cache=self, model=model, parent=parent)
-        self._cache[name] = ref
-        # Children can also be looked up by their registered name, e.g. "stage-x".
+    def _register(self, ref: "DeviceRef"):
+        self._cache[ref.name] = ref
+        # Devices can also be looked up by their registered name, e.g. "stage-x".
         # Keep the first as a motor's user_readback has the same name as the motor
-        self._cache.setdefault(model.name, ref)
-        for attr, child in model.children.items():
-            ref.children[attr] = self._add_device(name + "." + attr, child, parent=ref)
-
-        return ref
+        self._cache.setdefault(ref.model.name, ref)
 
 
 class DeviceRef(ClientObjectRef):
@@ -79,7 +70,6 @@ class DeviceRef(ClientObjectRef):
 
     name: str
     model: DeviceModel
-    parent: "DeviceRef | None" = None
     children: dict[str, "DeviceRef"]
     _cache: DeviceCache
 
@@ -88,13 +78,17 @@ class DeviceRef(ClientObjectRef):
         name: str,
         cache: DeviceCache,
         model: DeviceModel,
-        parent: "DeviceRef | None" = None,
     ):
         self.name = name
         self.model = model
         self._cache = cache
-        self.parent = parent
-        self.children = {}
+        # Register before creating children so that this device keeps its name if a
+        # child shares it
+        cache._register(self)  # noqa: SLF001
+        self.children = {
+            attr: DeviceRef(name=f"{name}.{attr}", cache=cache, model=child)
+            for attr, child in model.children.items()
+        }
 
     def __getattr__(self, name: str) -> "DeviceRef":
         if name.startswith("_"):

@@ -49,36 +49,14 @@ def test_bracket_access_with_same_named_child():
     assert cache["my_axis.user_readback"] is cache.my_axis.user_readback
 
 
-def test_child_devices_has_parent():
-    cache = MagicMock()
-    model = Mock()
-    model.name = "stage"
-    parent = DeviceRef(name="stage", cache=cache, model=Mock())
-    child = DeviceRef(name="stage-x", cache=cache, model=Mock(), parent=parent)
-    assert child.parent is parent
-
-
-def test_parent_devices_has_no_parent():
-    cache = MagicMock()
-    model = Mock()
-    model.name = "stage"
-    parent = DeviceRef(name="stage", cache=cache, model=Mock(), parent=None)
-    assert parent.parent is None
-
-
 def test_device_repr():
-    cache = Mock()
-    model = Mock()
-    model.name = "foo"
-    dev = DeviceRef(name="foo", cache=cache, model=model)
+    dev = DeviceRef(name="foo", cache=Mock(), model=_device("foo"))
     assert repr(dev) == "Device(foo)"
 
 
 def test_device_ignores_underscores():
     cache = MagicMock()
-    model = Mock()
-    model.name = "foo"
-    dev = DeviceRef(name="foo", cache=cache, model=model)
+    dev = DeviceRef(name="foo", cache=cache, model=_device("foo"))
     with pytest.raises(AttributeError, match="_underscore"):
         _ = dev._underscore
     cache.__getitem__.assert_not_called()
@@ -110,7 +88,6 @@ def test_child_does_not_take_name_of_later_root():
 
     assert cache.stage.x.name == "stage.x"
     assert cache["other"] is cache.other
-    assert cache.other.parent is None
 
 
 def test_fetched_device_includes_children():
@@ -119,7 +96,6 @@ def test_fetched_device_includes_children():
 
     stage = cache["stage"]
     assert stage.x.name == "stage.x"
-    assert stage.x.parent is stage
     rest.get_device.assert_called_once_with("stage")
 
 

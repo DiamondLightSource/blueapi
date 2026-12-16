@@ -134,7 +134,7 @@ def test_get_child_device(mock_rest: Mock, client: BlueapiClient):
     assert stage.model.name == "stage"
     x = client.devices.stage.x
     assert x.model.name == "stage-x"
-    assert x.parent is stage
+    assert x is stage.x
 
 
 def test_child_not_in_tree_is_fetched_from_server(

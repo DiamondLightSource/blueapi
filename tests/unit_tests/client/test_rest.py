@@ -91,8 +91,7 @@ def test_rest_error_code(
 
 def test_create_task_serialization():
     rest = Mock(spec=BlueapiRestClient)
-    model = Mock()
-    model.name = "foo"
+    model = DeviceModel(name="foo", protocols=[])
     request = TaskRequest(
         name="demo",
         instrument_session="cm12345-1",

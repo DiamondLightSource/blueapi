@@ -9,6 +9,7 @@ from types import ModuleType, NoneType
 from typing import Any, TypeVar, Union, get_args, get_type_hints
 from unittest.mock import MagicMock, Mock, patch
 
+import bluesky.plan_stubs as bps
 import pytest
 import responses
 from bluesky.protocols import (
@@ -1368,3 +1369,15 @@ T = TypeVar("T")
 )
 def test_is_compatible_args(dev: Device, args: tuple[type, ...] | None, exp: bool):
     assert is_compatible_args(dev, Movable, args) == exp
+
+
+def test_registering_plan_with_stub_name_overrides_existing_stub():
+    ctx = BlueskyContext(ApplicationConfig())
+    assert ctx.plans["mv"].plan_function is bps.mv
+
+    def mv(custom: int) -> MsgGenerator:
+        yield from ()
+
+    ctx.register_plan(mv)
+    assert ctx.plans["mv"].plan_function is mv
+    assert ctx.plans["mv"].plan_function is not bps.mv

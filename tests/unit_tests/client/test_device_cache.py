@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock, Mock
+from unittest.mock import Mock
 
 import pytest
 
@@ -49,16 +49,14 @@ def test_device_keeps_name_shared_with_child():
 
 
 def test_device_repr():
-    dev = DeviceRef(name="foo", cache=Mock(), model=_device("foo"))
+    dev = DeviceRef(name="foo", model=_device("foo"))
     assert repr(dev) == "Device(foo)"
 
 
 def test_device_ignores_underscores():
-    cache = MagicMock()
-    dev = DeviceRef(name="foo", cache=cache, model=_device("foo"))
+    dev = DeviceRef(name="foo", model=_device("foo"))
     with pytest.raises(AttributeError, match="_underscore"):
         _ = dev._underscore
-    cache.__getitem__.assert_not_called()
 
 
 def _device(name: str, **children: DeviceModel) -> DeviceModel:

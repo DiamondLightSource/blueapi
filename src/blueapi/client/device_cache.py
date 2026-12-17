@@ -11,7 +11,7 @@ class DeviceCache:
         self._rest = rest
         self._cache = {}
         self._roots = [
-            DeviceRef(name=model.name, cache=self, model=model)
+            DeviceRef(name=model.name, model=model)
             for model in rest.get_devices().devices
         ]
         for root in self._roots:
@@ -43,7 +43,7 @@ class DeviceCache:
             raise AttributeError(f"No device named '{name}' available") from e
         # Cached under the name looked up, not model.name, as only the server knows
         # which device a registered name belongs to
-        device = self._cache[name] = DeviceRef(name=name, cache=self, model=model)
+        device = self._cache[name] = DeviceRef(name=name, model=model)
         return device
 
     def __getattr__(self, name: str) -> "DeviceRef":
@@ -69,19 +69,12 @@ class DeviceRef(ClientObjectRef):
     name: str
     model: DeviceModel
     children: dict[str, "DeviceRef"]
-    _cache: DeviceCache
 
-    def __init__(
-        self,
-        name: str,
-        cache: DeviceCache,
-        model: DeviceModel,
-    ):
+    def __init__(self, name: str, model: DeviceModel):
         self.name = name
         self.model = model
-        self._cache = cache
         self.children = {
-            attr: DeviceRef(name=f"{name}.{attr}", cache=cache, model=child)
+            attr: DeviceRef(name=f"{name}.{attr}", model=child)
             for attr, child in model.children.items()
         }
 

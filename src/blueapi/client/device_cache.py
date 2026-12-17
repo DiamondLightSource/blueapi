@@ -15,7 +15,6 @@ class DeviceCache:
             for model in rest.get_devices().devices
         ]
         for root in self._roots:
-            # Root devices take priority over children with the same name
             self._cache[root.name] = root
             if root.name.startswith("_"):
                 continue
@@ -24,8 +23,8 @@ class DeviceCache:
     def __getitem__(self, name: str) -> "DeviceRef":
         """Get a device by name, fetching it from the server if necessary.
 
-        Cached devices are returned directly. If the device has not yet been
-        cached, it is retrieved from the server and added to the cache.
+        Any name other than a root device, such as a registered child name or a
+        dotted path, is resolved by the server once and then cached under that name.
 
         Args:
             name: The fully-qualified name of the device.
@@ -40,9 +39,12 @@ class DeviceCache:
             return dev
         try:
             model = self._rest.get_device(name)
-            return DeviceRef(name=name, cache=self, model=model)
         except NotFoundError as e:
             raise AttributeError(f"No device named '{name}' available") from e
+        # Cached under the name looked up, not model.name, as only the server knows
+        # which device a registered name belongs to
+        device = self._cache[name] = DeviceRef(name=name, cache=self, model=model)
+        return device
 
     def __getattr__(self, name: str) -> "DeviceRef":
         if name.startswith("_"):
@@ -54,10 +56,6 @@ class DeviceCache:
 
     def __repr__(self) -> str:
         return f"DeviceCache({len(self._roots)} devices)"
-
-    def _register(self, ref: "DeviceRef"):
-        # Keep the first as a motor's user_readback has the same name as the motor
-        self._cache.setdefault(ref.model.name, ref)
 
 
 class DeviceRef(ClientObjectRef):
@@ -82,9 +80,6 @@ class DeviceRef(ClientObjectRef):
         self.name = name
         self.model = model
         self._cache = cache
-        # Register before creating children so that this device keeps its name if a
-        # child shares it
-        cache._register(self)  # noqa: SLF001
         self.children = {
             attr: DeviceRef(name=f"{name}.{attr}", cache=cache, model=child)
             for attr, child in model.children.items()

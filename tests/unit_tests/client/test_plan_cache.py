@@ -6,6 +6,7 @@ from unittest.mock import Mock
 import pytest
 from bluesky.utils import MsgGenerator
 
+from blueapi.client import BlueapiClient
 from blueapi.client.client import PlanCache
 from blueapi.client.plan_cache import Plan
 from blueapi.client.rest import InvalidParametersError, ParameterError
@@ -27,22 +28,22 @@ FULL_PLAN = PlanModel(
 )
 
 
-def test_plan_cache_ignores_underscores(client):
+def test_plan_cache_ignores_underscores(client: BlueapiClient):
     cache = PlanCache(client, [PlanModel(name="_ignored"), PlanModel(name="used")])
     with pytest.raises(AttributeError, match="_ignored"):
         _ = cache._ignored
 
 
-def test_plan_cache_repr(client):
+def test_plan_cache_repr(client: BlueapiClient):
     assert repr(client.plans) == "PlanCache(2 plans)"
 
 
-def test_plan_help_text(client):
+def test_plan_help_text(client: BlueapiClient):
     plan = Plan("foo", PlanModel(name="foo", description="help for foo"), client)
     assert plan.help_text == "help for foo"
 
 
-def test_plan_fallback_help_text(client):
+def test_plan_fallback_help_text(client: BlueapiClient):
     plan = Plan(
         "foo",
         PlanModel(
@@ -54,7 +55,7 @@ def test_plan_fallback_help_text(client):
     assert plan.help_text == "Plan foo(one: Any, two: Any | None = None)"
 
 
-def test_plan_multi_parameter_fallback_help_text(client):
+def test_plan_multi_parameter_fallback_help_text(client: BlueapiClient):
     plan = Plan(
         "foo",
         PlanModel(
@@ -82,7 +83,7 @@ def test_plan_multi_parameter_fallback_help_text(client):
             )""")
 
 
-def test_plan_help_text_with_ref(client):
+def test_plan_help_text_with_ref(client: BlueapiClient):
     schema = {
         "$defs": {
             "Spec": {
@@ -113,7 +114,7 @@ def test_plan_help_text_with_ref(client):
     assert plan.help_text == expected
 
 
-def test_plan_properties(client):
+def test_plan_properties(client: BlueapiClient):
     plan = Plan(
         "foo",
         PlanModel(
@@ -126,7 +127,7 @@ def test_plan_properties(client):
     assert plan.required == ["one"]
 
 
-def test_plan_empty_fallback_help_text(client):
+def test_plan_empty_fallback_help_text(client: BlueapiClient):
     plan = Plan(
         "foo", PlanModel(name="foo", schema={"properties": {}, "required": []}), client
     )
@@ -179,7 +180,9 @@ def test_plan_invalid_param_mapping():
     client.run_task.assert_called_once()
 
 
-def plan_from_server(plan_function: Callable[..., MsgGenerator], client) -> Plan:
+def plan_from_server(
+    plan_function: Callable[..., MsgGenerator], client: BlueapiClient
+) -> Plan:
     """A client plan for a plan registered on the server, with the schema the
     server generates for it, sent through JSON as it would be over REST."""
     context = BlueskyContext()
@@ -189,14 +192,14 @@ def plan_from_server(plan_function: Callable[..., MsgGenerator], client) -> Plan
     return Plan(model.name, model, client)
 
 
-def test_plan_repr_shows_var_positional_and_var_keyword(client):
+def test_plan_repr_shows_var_positional_and_var_keyword(client: BlueapiClient):
     def foo(*args: float, **kwargs: int) -> MsgGenerator:
         yield from []
 
     assert repr(plan_from_server(foo, client)) == "foo(*args: float, **kwargs: int)"
 
 
-def test_plan_repr_shows_any_var_keyword(client):
+def test_plan_repr_shows_any_var_keyword(client: BlueapiClient):
     # The schema of **kwargs: Any has additionalProperties true, not a schema
     def foo(**kwargs: Any) -> MsgGenerator:
         yield from []
@@ -204,7 +207,7 @@ def test_plan_repr_shows_any_var_keyword(client):
     assert repr(plan_from_server(foo, client)) == "foo(**kwargs: Any)"
 
 
-def test_plan_repr_shows_parameters_around_var_positional(client):
+def test_plan_repr_shows_parameters_around_var_positional(client: BlueapiClient):
     def foo(x: int, *args: float, y: str = "a", **kwargs: int) -> MsgGenerator:
         yield from []
 
@@ -217,7 +220,7 @@ def test_plan_repr_shows_parameters_around_var_positional(client):
         )""")
 
 
-def test_plan_repr_shows_falsy_defaults(client):
+def test_plan_repr_shows_falsy_defaults(client: BlueapiClient):
     def foo(wait: bool = False, num: int = 0) -> MsgGenerator:
         yield from []
 

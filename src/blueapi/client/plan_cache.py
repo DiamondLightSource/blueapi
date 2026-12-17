@@ -116,7 +116,6 @@ class Plan:
                 case "var_positional":
                     return f"*{name}: {_pretty_type(info.get('items', {}))}"
                 case "var_keyword":
-                    # additionalProperties is true rather than a schema for Any
                     values = info.get("additionalProperties")
                     if not isinstance(values, dict):
                         values = {}
@@ -124,7 +123,7 @@ class Plan:
             typ = _pretty_type(info)
             if name in required:
                 return f"{name}: {typ}"
-            if info.get("default") is not None:  # Not falsy, so False and 0 show
+            if info.get("default") is not None:
                 return f"{name}: {typ} = {info['default']!r}"
             return f"{name}: {typ} | None = None"
 

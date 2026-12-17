@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 from bluesky.utils import MsgGenerator
+from pydantic import BaseModel
 
 from blueapi.client import BlueapiClient
 from blueapi.client.client import PlanCache
@@ -28,6 +29,23 @@ FULL_PLAN = PlanModel(
 )
 
 
+def plan_from_server_to_client(
+    plan_function: Callable[..., MsgGenerator], client: BlueapiClient
+) -> Plan:
+    """
+    A client plan for a plan registered on the server, with the schema the server
+    generates for it, sent through JSON as it would be over REST.
+
+    The server uses the plan's docstring as its description, which is shown as the
+    help text instead of the signature, so plans testing the signature have none.
+    """
+    context = BlueskyContext()
+    context.register_plan(plan_function)
+    model = PlanModel.from_plan(context.plans[plan_function.__name__])
+    model = PlanModel.model_validate_json(model.model_dump_json())
+    return Plan(model.name, model, client)
+
+
 def test_plan_cache_ignores_underscores(client: BlueapiClient):
     cache = PlanCache(client, [PlanModel(name="_ignored"), PlanModel(name="used")])
     with pytest.raises(AttributeError, match="_ignored"):
@@ -44,37 +62,22 @@ def test_plan_help_text(client: BlueapiClient):
 
 
 def test_plan_fallback_help_text(client: BlueapiClient):
-    plan = Plan(
-        "foo",
-        PlanModel(
-            name="foo",
-            schema={"properties": {"one": {}, "two": {}}, "required": ["one"]},
-        ),
-        client,
+    def foo(one: Any, two: Any | None = None) -> MsgGenerator:
+        yield from []
+
+    assert (
+        plan_from_server_to_client(foo, client).help_text
+        == "Plan foo(one: Any, two: Any | None = None)"
     )
-    assert plan.help_text == "Plan foo(one: Any, two: Any | None = None)"
 
 
 def test_plan_multi_parameter_fallback_help_text(client: BlueapiClient):
-    plan = Plan(
-        "foo",
-        PlanModel(
-            name="foo",
-            schema={
-                "properties": {
-                    "one": {},
-                    "two": {
-                        "anyOf": [{"items": {}, "type": "array"}, {"type": "boolean"}],
-                    },
-                    "three": {"default": 3},
-                    "four": {"default": None},
-                },
-                "required": ["one", "two"],
-            },
-        ),
-        client,
-    )
-    assert plan.help_text == dedent("""\
+    def foo(
+        one: Any, two: list | bool, three: Any = 3, four: Any = None
+    ) -> MsgGenerator:
+        yield from []
+
+    assert plan_from_server_to_client(foo, client).help_text == dedent("""\
             Plan foo(
                 one: Any,
                 two: list[Any] | bool,
@@ -83,35 +86,24 @@ def test_plan_multi_parameter_fallback_help_text(client: BlueapiClient):
             )""")
 
 
+class InnerSpec(BaseModel):
+    x: float
+    y: float = 10
+
+
+class Spec(BaseModel):
+    foo: int
+    bar: InnerSpec
+
+
 def test_plan_help_text_with_ref(client: BlueapiClient):
-    schema = {
-        "$defs": {
-            "Spec": {
-                "properties": {
-                    "foo": {"type": "integer"},
-                    "bar": {"$ref": "#/$defs/InnerSpec"},
-                },
-                "required": ["foo", "bar"],
-            },
-            "InnerSpec": {
-                "properties": {
-                    "x": {"type": "number"},
-                    "y": {"default": 10, "type": "number"},
-                },
-                "required": ["x"],
-            },
-        },
-        "properties": {
-            "spec": {"$ref": "#/$defs/Spec"},
-            "meta": {"type": "string", "default": "abc"},
-        },
-        "required": ["spec"],
-    }
+    def ref_plan(spec: Spec, meta: str = "abc") -> MsgGenerator:
+        yield from []
 
-    plan = Plan("ref_plan", PlanModel(name="ref_plan", schema=schema), client)
-    expected = "Plan ref_plan(spec: Spec, meta: str = 'abc')"
-
-    assert plan.help_text == expected
+    assert (
+        plan_from_server_to_client(ref_plan, client).help_text
+        == "Plan ref_plan(spec: Spec, meta: str = 'abc')"
+    )
 
 
 def test_plan_properties(client: BlueapiClient):
@@ -128,10 +120,10 @@ def test_plan_properties(client: BlueapiClient):
 
 
 def test_plan_empty_fallback_help_text(client: BlueapiClient):
-    plan = Plan(
-        "foo", PlanModel(name="foo", schema={"properties": {}, "required": []}), client
-    )
-    assert plan.help_text == "Plan foo()"
+    def foo() -> MsgGenerator:
+        yield from []
+
+    assert plan_from_server_to_client(foo, client).help_text == "Plan foo()"
 
 
 p = pytest.param
@@ -180,23 +172,14 @@ def test_plan_invalid_param_mapping():
     client.run_task.assert_called_once()
 
 
-def plan_from_server(
-    plan_function: Callable[..., MsgGenerator], client: BlueapiClient
-) -> Plan:
-    """A client plan for a plan registered on the server, with the schema the
-    server generates for it, sent through JSON as it would be over REST."""
-    context = BlueskyContext()
-    context.register_plan(plan_function)
-    model = PlanModel.from_plan(context.plans[plan_function.__name__])
-    model = PlanModel.model_validate_json(model.model_dump_json())
-    return Plan(model.name, model, client)
-
-
 def test_plan_repr_shows_var_positional_and_var_keyword(client: BlueapiClient):
     def foo(*args: float, **kwargs: int) -> MsgGenerator:
         yield from []
 
-    assert repr(plan_from_server(foo, client)) == "foo(*args: float, **kwargs: int)"
+    assert (
+        repr(plan_from_server_to_client(foo, client))
+        == "foo(*args: float, **kwargs: int)"
+    )
 
 
 def test_plan_repr_shows_any_var_keyword(client: BlueapiClient):
@@ -204,14 +187,14 @@ def test_plan_repr_shows_any_var_keyword(client: BlueapiClient):
     def foo(**kwargs: Any) -> MsgGenerator:
         yield from []
 
-    assert repr(plan_from_server(foo, client)) == "foo(**kwargs: Any)"
+    assert repr(plan_from_server_to_client(foo, client)) == "foo(**kwargs: Any)"
 
 
 def test_plan_repr_shows_parameters_around_var_positional(client: BlueapiClient):
     def foo(x: int, *args: float, y: str = "a", **kwargs: int) -> MsgGenerator:
         yield from []
 
-    assert repr(plan_from_server(foo, client)) == dedent("""\
+    assert repr(plan_from_server_to_client(foo, client)) == dedent("""\
         foo(
             x: int,
             *args: float,
@@ -225,5 +208,6 @@ def test_plan_repr_shows_falsy_defaults(client: BlueapiClient):
         yield from []
 
     assert (
-        repr(plan_from_server(foo, client)) == "foo(wait: bool = False, num: int = 0)"
+        repr(plan_from_server_to_client(foo, client))
+        == "foo(wait: bool = False, num: int = 0)"
     )

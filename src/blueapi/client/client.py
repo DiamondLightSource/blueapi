@@ -1,10 +1,10 @@
 import itertools
 import logging
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import Future
 from contextlib import suppress
-from functools import cached_property
+from functools import cached_property, partial
 from pathlib import Path
 from typing import Self
 
@@ -333,12 +333,12 @@ class BlueapiClient(ClientProtocol):
         else:
             return self.run_blocking(task, on_event)
 
-    @start_as_current_span(TRACER, "task")
-    def run_blocking(
-        self, task: TaskRequest, on_event: OnAnyEvent | None = None
-    ) -> TaskStatus:
-        log.debug("Running plan via websocket")
-        for event in self._rest.run_blocking(task):
+    def _run_blocking(
+        self,
+        run_func: Callable[[], Iterable[DataEvent | WorkerEvent | ProgressEvent]],
+        on_event: OnAnyEvent | None = None,
+    ):
+        for event in run_func():
             if on_event is not None:
                 on_event(event)
             for cb in self._callbacks.values():
@@ -354,6 +354,27 @@ class BlueapiClient(ClientProtocol):
                     )
                 return event.task_status
         raise BlueskyRemoteControlError("Connection closed before plan completed.")
+
+    @start_as_current_span(TRACER, "task")
+    def run_blocking(
+        self, task: TaskRequest, on_event: OnAnyEvent | None = None
+    ) -> TaskStatus:
+        log.debug("Running plan via websocket")
+        run_func = partial(self._rest.run_blocking, task)
+        return self._run_blocking(run_func, on_event)
+
+    @start_as_current_span(TRACER, "task")
+    def run_blocking_on_behalf_of(
+        self,
+        task: TaskRequest,
+        impersonated_user: str,
+        on_event: OnAnyEvent | None = None,
+    ) -> TaskStatus:
+        log.debug(f"Running plan via websocket on behalf of {impersonated_user}")
+        run_func = partial(
+            self._rest.run_blocking_on_behalf_of, task, impersonated_user
+        )
+        return self._run_blocking(run_func, on_event)
 
     @start_as_current_span(TRACER, "task", "timeout")
     def run_stomp(

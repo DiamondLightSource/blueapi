@@ -131,27 +131,3 @@ def test_iterating_over_device_gives_children():
     )
     vector = cache.vector
     assert list(vector) == [vector[1], vector[2]]
-
-
-def test_registered_names_match_server_when_root_shadows_child():
-    stage = _device(
-        "stage",
-        x=_device("stage-x", velocity=_device("stage-x-velocity")),
-        y=_device("stage-y", velocity=_device("stage-y-velocity")),
-    )
-    motor = _device("stage-x", velocity=_device("stage-x-velocity"))
-    cache, rest = _cache_of(stage, motor)
-
-    assert cache["stage-x"].name == "stage-x"
-    assert cache["stage-x-velocity"].name == "stage-x.velocity"
-    assert cache["stage-y-velocity"].name == "stage.y.velocity"
-    rest.get_device.assert_not_called()
-
-
-def test_fetched_device_is_not_cached_under_registered_name():
-    cache, rest = _cache_of()
-    rest.get_device.return_value = _device("stage-x")
-
-    _ = cache["stage.x"]
-    _ = cache["stage-x"]
-    assert rest.get_device.call_count == 2

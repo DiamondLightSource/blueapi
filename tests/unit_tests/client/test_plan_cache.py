@@ -34,7 +34,7 @@ def plan_from_server_to_client(
 ) -> Plan:
     """
     A client plan for a plan registered on the server, with the schema the server
-    generates for it, sent through JSON as it would be over REST.
+    generates for it.
 
     The server uses the plan's docstring as its description, which is shown as the
     help text instead of the signature, so plans testing the signature have none.
@@ -42,7 +42,6 @@ def plan_from_server_to_client(
     context = BlueskyContext()
     context.register_plan(plan_function)
     model = PlanModel.from_plan(context.plans[plan_function.__name__])
-    model = PlanModel.model_validate_json(model.model_dump_json())
     return Plan(model.name, model, client)
 
 

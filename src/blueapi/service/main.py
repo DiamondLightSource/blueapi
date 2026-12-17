@@ -602,7 +602,7 @@ async def set_state(
     return runner.run(interface.get_worker_state)
 
 
-@secure_router_v1.get("/python_environment", tags=[Tag.ENV])
+@open_router.get("/api/v1/python_environment", tags=[Tag.ENV])
 @secure_router.get("/python_environment", tags=[Tag.ENV])
 @start_as_current_span(TRACER)
 def get_python_environment(

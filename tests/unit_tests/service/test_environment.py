@@ -9,6 +9,7 @@ from blueapi.config import ScratchConfig, ScratchRepository
 from blueapi.service.environment import (
     _fetch_installed_packages_details,
     _get_project_name_from_pyproject,
+    _strip_credentials,
     get_python_environment,
 )
 from blueapi.service.model import PackageInfo, SourceInfo
@@ -148,6 +149,55 @@ def test_fetch_python_env_with_identical_packages(
             source=SourceInfo.SCRATCH,
         ),
     ]
+
+
+@patch("blueapi.service.environment.Repo")
+@patch("blueapi.service.environment._fetch_installed_packages_details")
+@patch("blueapi.service.environment._get_project_name_from_pyproject")
+def test_get_python_env_strips_credentials_from_remote(
+    mock_get_project_name: Mock,
+    mock_fetch_installed_packages: Mock,
+    mock_repo: Mock,
+    directory_path_with_sgid: Path,
+):
+    repo_path = directory_path_with_sgid / "foo"
+    repo_path.mkdir()
+    mock_repo_instance = Mock()
+    mock_repo_instance.active_branch.name = "main"
+    mock_repo_instance.is_dirty.return_value = False
+    mock_repo_instance.remotes = [
+        Mock(url="https://user:token@github.com/org/repo.git")
+    ]
+    mock_repo.return_value = mock_repo_instance
+    mock_get_project_name.return_value = "foo-package"
+    mock_fetch_installed_packages.return_value = []
+    config = ScratchConfig(
+        root=directory_path_with_sgid,
+        repositories=[
+            ScratchRepository(
+                name="foo",
+                remote_url="https://github.com/org/repo.git",
+            ),
+        ],
+    )
+    response = get_python_environment(config)
+
+    version = response.installed_packages[0].version
+    assert version == "https://github.com/org/repo.git @main"
+    assert "user" not in version
+    assert "token" not in version
+
+
+@pytest.mark.parametrize(
+    "url,expected",
+    [
+        ("ftp://user:token@host/repo.git", "ftp://host/repo.git"),
+        ("ftps://user:token@host/repo.git", "ftps://host/repo.git"),
+        ("https://github.com/org/repo.git", "https://github.com/org/repo.git"),
+    ],
+)
+def test_strip_credentials_any_scheme(url: str, expected: str):
+    assert _strip_credentials(url) == expected
 
 
 @patch("blueapi.service.environment.importlib.metadata.distributions")

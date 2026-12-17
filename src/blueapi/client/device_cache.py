@@ -1,3 +1,5 @@
+from collections import deque
+
 from blueapi.service.model import DeviceModel
 
 from .protocols import ClientObjectRef, RestClientProtocol
@@ -16,10 +18,11 @@ class DeviceCache:
         ]
         for root in self._roots:
             # Root devices take priority over children with the same name
-            self._cache[root.name] = root
+            self._cache[root.model.name] = root
             if root.name.startswith("_"):
                 continue
             setattr(self, root.name, root)
+        self._register_children()
 
     def __getitem__(self, name: str) -> "DeviceRef":
         """Get a device by name, fetching it from the server if necessary.
@@ -55,9 +58,17 @@ class DeviceCache:
     def __repr__(self) -> str:
         return f"DeviceCache({len(self._roots)} devices)"
 
-    def _register(self, ref: "DeviceRef"):
-        # Keep the first as a motor's user_readback has the same name as the motor
-        self._cache.setdefault(ref.model.name, ref)
+    def _register_children(self):
+        """Cache children by registered name, breadth-first like the server."""
+        buffer = deque(self._roots)
+        while buffer:
+            parent = buffer.popleft()
+            parent_registered = self._cache.get(parent.model.name) is parent
+            for child in parent.children.values():
+                if parent_registered:
+                    # Keep the first as a motor's user_readback has the motor's name
+                    self._cache.setdefault(child.model.name, child)
+                buffer.append(child)
 
 
 class DeviceRef(ClientObjectRef):
@@ -82,9 +93,6 @@ class DeviceRef(ClientObjectRef):
         self.name = name
         self.model = model
         self._cache = cache
-        # Register before creating children so that this device keeps its name if a
-        # child shares it
-        cache._register(self)  # noqa: SLF001
         self.children = {
             attr: DeviceRef(name=f"{name}.{attr}", cache=cache, model=child)
             for attr, child in model.children.items()

@@ -25,6 +25,7 @@ from blueapi.client import BlueapiClient
 from blueapi.client.event_bus import AnyEvent, BlueskyStreamingError, EventBusClient
 from blueapi.client.rest import (
     BlueskyRemoteControlError,
+    ForbiddenAccessError,
     InvalidParametersError,
     NonJsonResponseError,
     ServiceUnavailableError,
@@ -287,6 +288,8 @@ def check_connection[**P, T](func: Callable[P, T]) -> Callable[P, T]:
             raise ClickException(
                 "Access denied. Please check your login status and try again."
             ) from e
+        except ForbiddenAccessError as fe:
+            raise ClickException("tbcjkbjkbbjk") from fe
 
     return wrapper
 

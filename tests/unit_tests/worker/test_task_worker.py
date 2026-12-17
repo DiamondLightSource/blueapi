@@ -153,6 +153,7 @@ def test_stop_doesnt_hang(inert_worker: TaskWorker) -> None:
     inert_worker.stop()
 
 
+##
 def test_stop_is_idempotent_if_worker_not_started(inert_worker: TaskWorker) -> None:
     inert_worker.stop()
 
@@ -737,6 +738,7 @@ def test_invalid_injected_devices_fail_early(
         Task(name="invalid_injection").prepare_params(context)
 
 
+# do we want to test a worker can run a task without calling start?
 @patch("blueapi.worker.task_worker.plan_tag_filter_context")
 def test_worker_uses_plan_tag_filter_context(
     mock_context: Mock, inert_worker: TaskWorker
@@ -749,6 +751,7 @@ def test_worker_uses_plan_tag_filter_context(
     mock_context.assert_called_once()
 
 
+# do we want to test a worker can run a task without calling start?
 @patch("blueapi.worker.task_worker.LOGGER")
 def test_cycle_without_otel_context(mock_logger: Mock, inert_worker: TaskWorker):
     task = TrackableTask(task_id="0", task=_SIMPLE_TASK)

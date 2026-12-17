@@ -148,10 +148,10 @@ class BlueapiDevice:
         dev = self.device
         for name in addr:
             # Not all children are attributes, e.g. those of a DeviceVector
-            dev = getattr(dev, name, None)
+            children = dict(dev.children()) if isinstance(dev, AsyncDevice) else {}
+            dev = children.get(name, getattr(dev, name, None))
             if dev is None:
-                children = dict(dev.children()) if isinstance(dev, AsyncDevice) else {}
-                return children.get(name)
+                return None
             elif not is_bluesky_compatible_device(dev):
                 raise ValueError(f"Found {dev} but it is not a device")
         return dev

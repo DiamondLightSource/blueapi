@@ -1,11 +1,15 @@
+from collections.abc import Callable
 from textwrap import dedent
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from bluesky.utils import MsgGenerator
 
 from blueapi.client.client import PlanCache
 from blueapi.client.plan_cache import Plan
 from blueapi.client.rest import InvalidParametersError, ParameterError
+from blueapi.core import BlueskyContext
 from blueapi.service.model import PlanModel, TaskRequest
 
 FULL_PLAN = PlanModel(
@@ -175,81 +179,36 @@ def test_plan_invalid_param_mapping():
     client.run_task.assert_called_once()
 
 
+def plan_from_server(plan_function: Callable[..., MsgGenerator], client) -> Plan:
+    """A client plan for a plan registered on the server, with the schema the
+    server generates for it, sent through JSON as it would be over REST."""
+    context = BlueskyContext()
+    context.register_plan(plan_function)
+    model = PlanModel.from_plan(context.plans[plan_function.__name__])
+    model = PlanModel.model_validate_json(model.model_dump_json())
+    return Plan(model.name, model, client)
+
+
 def test_plan_repr_shows_var_positional_and_var_keyword(client):
-    plan = Plan(
-        "foo",
-        PlanModel(
-            name="foo",
-            schema={
-                "properties": {
-                    "args": {
-                        "items": {"type": "number"},
-                        "type": "array",
-                        "kind": "var_positional",
-                    },
-                    "kwargs": {
-                        "additionalProperties": {"type": "integer"},
-                        "type": "object",
-                        "kind": "var_keyword",
-                    },
-                },
-                "required": [],
-            },
-        ),
-        client,
-    )
-    assert repr(plan) == "foo(*args: float, **kwargs: int)"
+    def foo(*args: float, **kwargs: int) -> MsgGenerator:
+        yield from []
+
+    assert repr(plan_from_server(foo, client)) == "foo(*args: float, **kwargs: int)"
 
 
 def test_plan_repr_shows_any_var_keyword(client):
     # The schema of **kwargs: Any has additionalProperties true, not a schema
-    plan = Plan(
-        "foo",
-        PlanModel(
-            name="foo",
-            schema={
-                "properties": {
-                    "kwargs": {
-                        "additionalProperties": True,
-                        "type": "object",
-                        "kind": "var_keyword",
-                    },
-                },
-                "required": [],
-            },
-        ),
-        client,
-    )
-    assert repr(plan) == "foo(**kwargs: Any)"
+    def foo(**kwargs: Any) -> MsgGenerator:
+        yield from []
+
+    assert repr(plan_from_server(foo, client)) == "foo(**kwargs: Any)"
 
 
 def test_plan_repr_shows_parameters_around_var_positional(client):
-    # As for foo(x: int, *args: float, y: str = "a", **kwargs: int)
-    plan = Plan(
-        "foo",
-        PlanModel(
-            name="foo",
-            schema={
-                "properties": {
-                    "x": {"type": "integer"},
-                    "args": {
-                        "items": {"type": "number"},
-                        "type": "array",
-                        "kind": "var_positional",
-                    },
-                    "y": {"type": "string", "default": "a"},
-                    "kwargs": {
-                        "additionalProperties": {"type": "integer"},
-                        "type": "object",
-                        "kind": "var_keyword",
-                    },
-                },
-                "required": ["x"],
-            },
-        ),
-        client,
-    )
-    assert repr(plan) == dedent("""\
+    def foo(x: int, *args: float, y: str = "a", **kwargs: int) -> MsgGenerator:
+        yield from []
+
+    assert repr(plan_from_server(foo, client)) == dedent("""\
         foo(
             x: int,
             *args: float,
@@ -259,18 +218,9 @@ def test_plan_repr_shows_parameters_around_var_positional(client):
 
 
 def test_plan_repr_shows_falsy_defaults(client):
-    plan = Plan(
-        "foo",
-        PlanModel(
-            name="foo",
-            schema={
-                "properties": {
-                    "wait": {"type": "boolean", "default": False},
-                    "num": {"type": "integer", "default": 0},
-                },
-                "required": [],
-            },
-        ),
-        client,
+    def foo(wait: bool = False, num: int = 0) -> MsgGenerator:
+        yield from []
+
+    assert (
+        repr(plan_from_server(foo, client)) == "foo(wait: bool = False, num: int = 0)"
     )
-    assert repr(plan) == "foo(wait: bool = False, num: int = 0)"

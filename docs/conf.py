@@ -185,3 +185,52 @@ html_show_copyright = False
 # Logo
 html_logo = "images/blueapi-logo.svg"
 html_favicon = html_logo
+
+
+# -- OpenAPI spec preprocessing ---------------------------------------------
+
+# sphinxcontrib-openapi resolves $refs by inlining them in place, which turns a
+# self-referencing schema (e.g. DeviceModel.children -> DeviceModel) into a
+# cyclic dict and crashes the build with a RecursionError. The real spec in
+# reference/openapi.yaml stays untouched; the directive renders a copy in which
+# each schema's references to itself are replaced with a plain object.
+_OPENAPI_SPEC = "reference/openapi.yaml"
+_OPENAPI_DOCS_SPEC = "reference/openapi.generated.yaml"
+
+
+def _break_self_references(node, schema_name: str):
+    self_ref = f"#/components/schemas/{schema_name}"
+    if isinstance(node, dict):
+        if node.get("$ref") == self_ref:
+            return {
+                "type": "object",
+                "description": f"A nested {schema_name} (recursive)",
+            }
+        return {k: _break_self_references(v, schema_name) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_break_self_references(v, schema_name) for v in node]
+    return node
+
+
+def _write_openapi_docs_spec(app):
+    import yaml
+
+    src = os.path.join(app.srcdir, _OPENAPI_SPEC)
+    dest = os.path.join(app.srcdir, _OPENAPI_DOCS_SPEC)
+    with open(src) as f:
+        spec = yaml.safe_load(f)
+    schemas = spec.get("components", {}).get("schemas", {})
+    for name, schema in schemas.items():
+        schemas[name] = _break_self_references(schema, name)
+    content = yaml.safe_dump(spec, sort_keys=False)
+    # Only write changes, otherwise sphinx-autobuild would rebuild in a loop
+    if os.path.exists(dest):
+        with open(dest) as f:
+            if f.read() == content:
+                return
+    with open(dest, "w") as f:
+        f.write(content)
+
+
+def setup(app):
+    app.connect("builder-inited", _write_openapi_docs_spec)

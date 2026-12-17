@@ -12,6 +12,7 @@ from bluesky.utils import MsgGenerator
 from bluesky_stomp.messaging import StompClient
 from fastapi import status
 from ophyd_async.epics.motor import Motor
+from ophyd_async.sim import PatternGenerator, SimStage
 from pydantic import HttpUrl, SecretStr
 from pytest_httpx import HTTPXMock
 from stomp.connect import StompConnection11 as Connection
@@ -159,29 +160,32 @@ def test_get_devices(context_mock: MagicMock):
 
     # Which child signals exist depends on the upstream Motor class
     devices = interface.get_devices()
-    assert [d.name for d in devices] == list(context.devices)
-    assert devices[:2] == [
-        DeviceModel(
-            name="my_device",
-            protocols=[
-                ProtocolInfo(name="Stoppable", types=[]),
-            ],
-        ),
-        DeviceModel(
-            name="my_axis",
-            protocols=[
-                ProtocolInfo(name="Checkable", types=[]),
-                ProtocolInfo(name="Flyable", types=[]),
-                ProtocolInfo(name="Movable", types=[]),
-                ProtocolInfo(name="Readable", types=[]),
-                ProtocolInfo(name="Stageable", types=[]),
-                ProtocolInfo(name="Stoppable", types=[]),
-                ProtocolInfo(name="Subscribable", types=[]),
-                ProtocolInfo(name="Configurable", types=[]),
-                ProtocolInfo(name="Device", types=[]),
-            ],
-        ),
+    assert [d.name for d in devices] == ["my_device", "my_axis"]
+    my_device, my_axis = devices
+    assert my_device == DeviceModel(
+        name="my_device",
+        protocols=[
+            ProtocolInfo(name="Stoppable", types=[]),
+        ],
+    )
+
+    assert my_axis.name == "my_axis"
+    assert my_axis.protocols == [
+        ProtocolInfo(name="Checkable", types=[]),
+        ProtocolInfo(name="Flyable", types=[]),
+        ProtocolInfo(name="Movable", types=[]),
+        ProtocolInfo(name="Readable", types=[]),
+        ProtocolInfo(name="Stageable", types=[]),
+        ProtocolInfo(name="Stoppable", types=[]),
+        ProtocolInfo(name="Subscribable", types=[]),
+        ProtocolInfo(name="Configurable", types=[]),
+        ProtocolInfo(name="Device", types=[]),
     ]
+
+    assert my_axis.children.keys() == context.devices["my_axis"].children.keys()
+    assert my_axis.children["velocity"].name == "my_axis-velocity"
+    assert "user_readback" in my_axis.children
+    assert my_axis.children["user_readback"].name == "my_axis"
 
 
 @patch("blueapi.service.interface.context")
@@ -196,6 +200,34 @@ def test_get_device(context_mock: MagicMock):
 
     with pytest.raises(KeyError):
         assert interface.get_device("non_existing_device")
+
+
+@patch("blueapi.service.interface.context")
+def test_get_device_includes_children(context_mock: MagicMock):
+    context = BlueskyContext()
+    context.register_device(Motor("FOO:", name="my_axis"))
+    context_mock.return_value = context
+
+    [root] = interface.get_devices()
+    assert "velocity" in root.children
+
+    # user_readback shares the motor's name, the motor should be returned
+    assert interface.get_device("my_axis") == root
+    # Registered children can be retrieved by name
+    assert interface.get_device("my_axis-velocity") == root.children["velocity"]
+    # Dotted addresses are still supported
+    assert interface.get_device("my_axis.velocity") == root.children["velocity"]
+
+
+@patch("blueapi.service.interface.context")
+def test_get_device_by_path_includes_children(context_mock: MagicMock):
+    context = BlueskyContext()
+    context.register_device(SimStage(PatternGenerator(), name="stage"))
+    context_mock.return_value = context
+
+    x = interface.get_device("stage.x")
+    assert "velocity" in x.children
+    assert x == interface.get_device("stage-x")
 
 
 @pytest.mark.parametrize("args,kwargs", (([], {"repeats": 42}), ([42], {})))

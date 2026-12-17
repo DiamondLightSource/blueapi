@@ -4,6 +4,7 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from bluesky.protocols import Movable, Readable
 from bluesky.utils import MsgGenerator
 from pydantic import BaseModel
 
@@ -210,3 +211,58 @@ def test_plan_repr_shows_falsy_defaults(client: BlueapiClient):
         repr(plan_from_server_to_client(foo, client))
         == "foo(wait: bool = False, num: int = 0)"
     )
+
+
+def plan_taking(annotation: Any) -> Callable[..., MsgGenerator]:
+    """A plan foo(x) where x has the given annotation."""
+
+    def foo(x) -> MsgGenerator:
+        yield from []
+
+    foo.__annotations__["x"] = annotation
+    return foo
+
+
+@pytest.mark.parametrize(
+    "annotation,expected",
+    [
+        p(tuple[int, str], "tuple[int, str]", id="tuple"),
+        # Valid Python for a tuple with no elements
+        p(tuple[()], "tuple[()]", id="empty_tuple"),
+        # Has the same schema as list[int], so can't be told apart
+        p(tuple[int, ...], "list[int]", id="variable_length_tuple"),
+        p(dict, "dict[str, Any]", id="dict"),
+        p(dict[str, int], "dict[str, int]", id="dict_with_value_type"),
+        p(list[dict[str, int]], "list[dict[str, int]]", id="nested_dict"),
+        p(Movable, "Movable", id="device"),
+        p(Movable[float], "Movable[float]", id="generic_device"),
+        p(
+            tuple[Movable[float], float],
+            "tuple[Movable[float], float]",
+            id="tuple_with_device",
+        ),
+    ],
+)
+def test_plan_repr_shows_type(client: BlueapiClient, annotation: Any, expected: str):
+    plan = plan_from_server_to_client(plan_taking(annotation), client)
+    assert repr(plan) == f"foo(x: {expected})"
+
+
+def test_plan_repr_shows_strongly_typed_step_grid_scan(client: BlueapiClient):
+    def step_grid_scan(
+        detectors: list[Readable],
+        trajectory: tuple[Movable[float], float, float, float],
+        *extra_trajectories: tuple[Movable[float], float, float, float],
+        snake_axes: bool = True,
+        metadata: dict[str, Any] | None = None,
+    ) -> MsgGenerator:
+        yield from []
+
+    assert repr(plan_from_server_to_client(step_grid_scan, client)) == dedent("""\
+        step_grid_scan(
+            detectors: list[Readable],
+            trajectory: tuple[Movable[float], float, float, float],
+            *extra_trajectories: tuple[Movable[float], float, float, float],
+            snake_axes: bool = True,
+            metadata: dict[str, Any] | None = None
+        )""")

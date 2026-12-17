@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import Any
 
 from blueapi.client.rest import InvalidParametersError
@@ -142,23 +143,44 @@ class Plan:
 def _pretty_type(schema: dict[str, Any]) -> str:
     """Convert a JSON schema type definition into a readable Python type.
 
-    Handles references, arrays, unions, and primitive JSON schema types.
-    Unknown or unsupported schemas fall back to ``Any`` where no useful type
-    information is available.
+    Handles references, arrays, tuples, dicts, devices, unions, and primitive JSON
+    schema types. Unknown or unsupported schemas fall back to ``Any`` where no
+    useful type information is available.
     """
     if "$ref" in schema:
         return schema["$ref"].split("/")[-1]
 
     if schema.get("type") == "array":
-        item_schema = schema.get("items", {})
-        inner = _pretty_type(item_schema)
-        return f"list[{inner}]"
+        # Fixed length tuples give a schema for each position
+        if "prefixItems" in schema:
+            items = ", ".join(_pretty_type(s) for s in schema["prefixItems"])
+            return f"tuple[{items}]"
+        # The empty tuple has no prefixItems, only maxItems 0. tuple[()] is how
+        # Python writes its type, as tuple[] is a syntax error and a bare tuple
+        # means any length
+        if schema.get("maxItems") == 0:
+            return "tuple[()]"
+        return f"list[{_pretty_type(schema.get('items', {}))}]"
+
+    if schema.get("type") == "object" and "additionalProperties" in schema:
+        # additionalProperties is true rather than a schema for Any
+        values = schema["additionalProperties"]
+        return f"dict[str, {_pretty_type(values if isinstance(values, dict) else {})}]"
 
     if "anyOf" in schema:
         return " | ".join(_pretty_type(s) for s in schema["anyOf"])
 
     json_type = schema.get("type")
     if isinstance(json_type, str):
-        return _JSON_TYPE_MAP.get(json_type, json_type.split(".")[-1])
+        name = _JSON_TYPE_MAP.get(json_type, _short_name(json_type))
+        # Devices list the types they are generic over, e.g. Movable[float]
+        if types := schema.get("types"):
+            return f"{name}[{', '.join(_short_name(t) for t in types)}]"
+        return name
 
     return "Any"
+
+
+def _short_name(qualified_name: str) -> str:
+    """Remove module paths from a type name, e.g. ``ophyd_async.core.Device``."""
+    return re.sub(r"\b(?:\w+\.)+(\w+)", r"\1", qualified_name)

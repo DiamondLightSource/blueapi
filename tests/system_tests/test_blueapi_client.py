@@ -237,8 +237,18 @@ def test_run_plan_keyword_args(bc: BlueapiClient):
     assert start["num_points"] == 2
 
 
-def test_run_stub_with_device(bc: BlueapiClient):
+def test_run_default_plan_stubs_with_device(bc: BlueapiClient):
     bc.plans.abs_set(bc.devices.stage.x, 1.0)
+    bc.plans.rel_set(bc.devices.stage.x, 1.0)
+    bc.plans.mv(bc.devices.stage.x, 1.0)
+    bc.plans.mvr(bc.devices.stage.x, 1.0)
+    bc.plans.rd(bc.devices.stage.x)
+    bc.plans.read(bc.devices.stage.x)
+    bc.plans.stop(bc.devices.stage.x)
+    bc.plans.sleep(1.0)
+    bc.plans.wait(1.0)
+    bc.plans.locate(bc.devices.stage.x)
+    bc.plans.loc(bc.devices.stage.x)
 
 
 def test_removed_callback_not_called(bc: BlueapiClient):

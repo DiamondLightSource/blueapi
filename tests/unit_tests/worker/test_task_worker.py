@@ -600,17 +600,13 @@ def test_get_tasks(worker: TaskWorker, status, expected_task_ids):
     worker._pending_tasks = {
         "task1": TrackableTask(
             task_id="task1",
-            task=Task(
-                name="set_absolute", params={"movable": "fake_device", "value": 4.0}
-            ),
+            task=Task(name="abs_set", params={"movable": "fake_device", "value": 4.0}),
             is_complete=False,
             is_pending=False,
         ),
         "task2": TrackableTask(
             task_id="task2",
-            task=Task(
-                name="set_absolute", params={"movable": "fake_device", "value": 4.0}
-            ),
+            task=Task(name="abs_set", params={"movable": "fake_device", "value": 4.0}),
             is_complete=False,
             is_pending=True,
         ),
@@ -618,9 +614,7 @@ def test_get_tasks(worker: TaskWorker, status, expected_task_ids):
     worker._completed_tasks = {
         "task3": TrackableTask(
             task_id="task3",
-            task=Task(
-                name="set_absolute", params={"movable": "fake_device", "value": 4.0}
-            ),
+            task=Task(name="abs_set", params={"movable": "fake_device", "value": 4.0}),
             is_complete=True,
             is_pending=False,
         ),

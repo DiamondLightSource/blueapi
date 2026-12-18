@@ -1367,19 +1367,31 @@ class MoveAny(Movable[Any]):
         pass
 
 
+class UseableMoveInt(MoveInt):
+    pass
+
+
+class UseableMoveStr(MoveStr):
+    pass
+
+
+class UseableMoveAny(MoveAny):
+    pass
+
+
 T = TypeVar("T")
 
 
 @pytest.mark.parametrize(
     "dev,args,exp",
     [
-        (MoveInt, (int,), True),
-        (MoveInt, (Any,), True),
-        (MoveAny, (int,), True),
-        (MoveAny, (Any,), True),
-        (MoveAny, (T,), True),
-        (MoveStr, (int,), False),
-        (MoveInt, (str,), False),
+        (UseableMoveInt, (int,), True),
+        (UseableMoveInt, (Any,), True),
+        (UseableMoveAny, (int,), True),
+        (UseableMoveAny, (Any,), True),
+        (UseableMoveAny, (T,), True),
+        (UseableMoveStr, (int,), False),
+        (UseableMoveInt, (str,), False),
     ],
 )
 def test_is_compatible_args(dev: Device, args: tuple[type, ...] | None, exp: bool):

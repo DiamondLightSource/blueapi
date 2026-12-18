@@ -397,6 +397,22 @@ def test_device_vector_children_are_registered(
     assert empty_context.devices["bank-axes-2-velocity"].device is bank.axes[2].velocity
 
 
+def test_device_vector_children_can_be_found_by_path(empty_context: BlueskyContext):
+    bank = AxisBank(name="bank")
+    empty_context.register_device(bank)
+
+    assert empty_context.find_device("bank.axes.1") is bank.axes[1]
+    assert empty_context.find_device("bank.axes.2.velocity") is bank.axes[2].velocity
+    assert empty_context.find_device("bank.axes.3") is None
+
+
+def test_unregistered_children_can_be_found_by_path(empty_context: BlueskyContext):
+    stage = Stage(name="stage")
+    empty_context.register_device(stage, include_children=False)
+
+    assert empty_context.find_device("stage.x.position") is stage.x.position
+
+
 def test_overridden_registration_name_does_not_rename_children(
     empty_context: BlueskyContext,
 ):

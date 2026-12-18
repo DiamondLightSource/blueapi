@@ -4,6 +4,7 @@ from enum import StrEnum
 from typing import Annotated, Any
 
 from bluesky.protocols import HasName
+from ophyd_async.core import Device as AsyncDevice
 from pydantic import Field
 from pydantic.json_schema import SkipJsonSchema
 
@@ -34,11 +35,21 @@ class DeviceModel(BlueapiBaseModel):
     protocols: list[ProtocolInfo] = Field(
         description="Protocols that a device conforms to, indicating its capabilities"
     )
+    children: dict[str, "DeviceModel"] = Field(
+        description="Direct children that a device has, "
+        "with attribute as a key with the value of the child deviceModel as the value",
+        default_factory=dict,
+    )
 
     @classmethod
     def from_device(cls, device: Device) -> "DeviceModel":
         name = device.name if isinstance(device, HasName) else _UNKNOWN_NAME
-        return cls(name=name, protocols=list(_protocol_info(device)))
+        children = device.children() if isinstance(device, AsyncDevice) else ()
+        return cls(
+            name=name,
+            protocols=list(_protocol_info(device)),
+            children={attr: cls.from_device(child) for attr, child in children},
+        )
 
 
 def _protocol_info(device: Device) -> Iterable[ProtocolInfo]:

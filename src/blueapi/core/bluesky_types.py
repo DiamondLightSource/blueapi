@@ -147,7 +147,9 @@ class BlueapiDevice:
     def find_component(self, addr: list[str]) -> Device | None:
         dev = self.device
         for name in addr:
-            dev = getattr(dev, name, None)
+            # Not all children are attributes, e.g. those of a DeviceVector
+            children = dict(dev.children()) if isinstance(dev, AsyncDevice) else {}
+            dev = children.get(name, getattr(dev, name, None))
             if dev is None:
                 return None
             elif not is_bluesky_compatible_device(dev):

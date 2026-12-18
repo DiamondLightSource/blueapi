@@ -171,13 +171,13 @@ def test_get_devices(context_mock: MagicMock):
 
     assert my_axis.name == "my_axis"
     assert my_axis.protocols == [
-        ProtocolInfo(name="Checkable", types=[]),
+        ProtocolInfo(name="Checkable", types=["float"]),
         ProtocolInfo(name="Flyable", types=[]),
-        ProtocolInfo(name="Movable", types=[]),
+        ProtocolInfo(name="Movable", types=["float"]),
         ProtocolInfo(name="Readable", types=[]),
         ProtocolInfo(name="Stageable", types=[]),
         ProtocolInfo(name="Stoppable", types=[]),
-        ProtocolInfo(name="Subscribable", types=[]),
+        ProtocolInfo(name="Subscribable", types=["float"]),
         ProtocolInfo(name="Configurable", types=[]),
         ProtocolInfo(name="Device", types=[]),
     ]

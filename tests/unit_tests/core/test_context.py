@@ -1054,10 +1054,10 @@ def test_generic_bounds_with_generic_base():
 
 
 def test_generic_bounds_with_obscured_bases():
-    class Base[T]:
+    class Base[B]:
         pass
 
-    class Mid[T](Base[T]):
+    class Mid[M](Base[M]):
         pass
 
     class High(Mid[int]):
@@ -1067,6 +1067,7 @@ def test_generic_bounds_with_obscured_bases():
         pass
 
     assert generic_bounds(Top(), Base) == (int,)
+    assert generic_bounds(Top(), Mid) == (int,)
 
 
 def test_generic_bounds_with_multiple_bases():

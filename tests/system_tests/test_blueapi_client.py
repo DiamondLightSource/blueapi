@@ -239,7 +239,9 @@ def test_run_plan_keyword_args(bc: BlueapiClient):
 
 def test_run_default_plan_stubs_with_device(bc: BlueapiClient):
     bc.plans.abs_set(bc.devices.stage.x, 1.0)
+    bc.plans.abs_set(bc.devices.stage.x, 1.0, wait=True)
     bc.plans.rel_set(bc.devices.stage.x, 1.0)
+    bc.plans.rel_set(bc.devices.stage.x, 1.0, wait=True)
     bc.plans.mv(bc.devices.stage.x, 1.0)
     bc.plans.mvr(bc.devices.stage.x, 1.0)
     bc.plans.rd(bc.devices.stage.x)

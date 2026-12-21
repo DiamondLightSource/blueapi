@@ -12,6 +12,7 @@ from blueapi.cli.stubgen import (
     PlanSpec,
     _docstring,
     _type_string,
+    device_tree,
     generate_stubs,
     render_stub_file,
 )
@@ -81,6 +82,10 @@ def test_docstring_filter(input: FunctionType, expected: str):
             },
             "list[int | bool]",
         ),
+        (
+            {"type": "array", "prefixItems": [{"type": "string"}, {"type": "number"}]},
+            "tuple[str, float]",
+        ),
         ({"anyOf": [{"type": "object"}, {"type": "string"}]}, "dict[str, Any] | str"),
         ({"type": "unknown.other.Type"}, "Any"),
         # Special case the bluesky protocols to require device references
@@ -96,7 +101,7 @@ def test_type_string(typ: dict, expected: str):
 @pytest.mark.parametrize(
     "template,model",
     [
-        (DEV_TMPL, {"devices": []}),
+        (DEV_TMPL, {"devices": {}}),
         (PLAN_TMPL, {"plans": []}),
     ],
 )
@@ -171,14 +176,31 @@ def test_render_multiple_plan_functions():
 
 def test_device_fields():
     output = StringIO()
-    cache = Mock()
-    devices = [
-        DeviceRef("one", cache, DeviceModel(name="one", protocols=[])),
-        DeviceRef("two", cache, DeviceModel(name="two", protocols=[])),
-    ]
+    devices = {"one": {}, "two": {}}
     render_stub_file(output, DEV_TMPL, devices=devices)
 
     assert _extract_rendered(output) == "    one: DeviceRef\n    two: DeviceRef\n"
+
+
+def test_child_device_fields():
+    output = StringIO()
+    devices = {"one": {"two": {"three": {}}, "four": {}}, "five": {"six": {}}}
+    render_stub_file(output, DEV_TMPL, devices=devices)
+
+    assert (
+        _extract_rendered(output)
+        == """\
+    class _DeviceOne(DeviceRef):
+        class _DeviceOneTwo(DeviceRef):
+            three: DeviceRef
+        two: _DeviceOneTwo
+        four: DeviceRef
+    one: _DeviceOne
+    class _DeviceFive(DeviceRef):
+        six: DeviceRef
+    five: _DeviceFive
+"""
+    )
 
 
 def test_package_creation(tmp_path):
@@ -202,6 +224,30 @@ def test_package_creation(tmp_path):
 
     assert (stub_src / "client" / "device_cache.pyi").exists()
     assert (stub_src / "client" / "plan_cache.pyi").exists()
+
+
+def test_device_tree():
+    devices = {
+        "one": DeviceRef(
+            name="one",
+            model=DeviceModel(
+                name="one",
+                protocols=[],
+                children={
+                    "two": DeviceModel(
+                        name="one-two",
+                        protocols=[],
+                        children={
+                            "three": DeviceModel(
+                                name="one-two-three", protocols=[], children={}
+                            )
+                        },
+                    )
+                },
+            ),
+        )
+    }
+    assert device_tree(devices) == {"one": {"two": {"three": {}}}}
 
 
 def _extract_rendered(src: StringIO) -> str:

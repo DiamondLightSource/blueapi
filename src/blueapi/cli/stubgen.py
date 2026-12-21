@@ -108,17 +108,36 @@ def generate_stubs(target: Path, plans: list[Plan], devices: list[DeviceRef]):
     with open(client_dir / "plan_cache.pyi", "w") as out:
         render_stub_file(out, PLAN_TMPL, plans=plan_model)
 
+    dev_tree = device_tree({dev.name: dev for dev in devices})
+
     with open(client_dir / "device_cache.pyi", "w") as out:
-        render_stub_file(out, DEV_TMPL, devices=devices)
+        render_stub_file(out, DEV_TMPL, devices=dev_tree)
+
+
+type DeviceTree = dict[str, DeviceTree]
+
+
+def device_tree(devices: dict[str, DeviceRef]) -> DeviceTree:
+    """Build device tree out of map of name to device"""
+    tree = {}
+    for name, dev in devices.items():
+        tree[name] = device_tree(dev.children)
+    return tree
 
 
 def _docstring(text: str) -> str:
-    # """Convert a docstring to a format that can be inserted into the template"""
+    """Convert a docstring to a format that can be inserted into the template"""
     return cleandoc(text).replace('"""', '\\"""')
+
+
+def _pascal_case(name: str) -> str:
+    """Convert snake_case into PascalCase"""
+    return "".join(seg.title() for seg in name.split("_"))
 
 
 def render_stub_file(stub_file: TextIO, template: str, **model: Any):
     env = Environment(loader=PackageLoader("blueapi", package_path="stubs/templates"))
     env.filters["docstring"] = _docstring
+    env.filters["pascalcase"] = _pascal_case
     tmpl = env.get_template(template)
     stub_file.write(tmpl.render(**model))

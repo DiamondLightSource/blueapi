@@ -183,7 +183,7 @@ services:
       - label=disable
 
   bs-nexus:
-    image: localhost/bsnxs:dev.7
+    image: localhost/bsnxs:dev.8
     network_mode: host # Port 8084
     environment:
       - BLUESKY_NEXUS_STOMP_HOST=localhost
@@ -191,7 +191,7 @@ services:
     command: ["--log-level", "DEBUG", "stomp"]
     volumes:
       # numtracker's data_session_directory is /tmp/, expose written files on the host
-      - ${NEXUS_OUTPUT_DIR:-/tmp/blueapi-nexus-new}:/tmp
+      - ${NEXUS_OUTPUT_DIR:-/tmp/blueapi-nexus-new}:/tmp/nxs-output
     depends_on:
       - rabbitmq
     # rabbitmq has no healthcheck, retry until the broker accepts connections

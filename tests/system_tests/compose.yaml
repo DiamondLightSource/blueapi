@@ -183,14 +183,11 @@ services:
       - label=disable
 
   bs-nexus:
-    image: localhost/bsnxs:dev.6
+    image: localhost/bsnxs:dev.7
     network_mode: host # Port 8084
     environment:
-      # - BLUESKY_NEXUS_STOMP_USERNAME=guest
-      # - BLUESKY_NEXUS_STOMP_PASSWORD=guest
       - BLUESKY_NEXUS_STOMP_HOST=localhost
       - BLUESKY_NEXUS_STOMP_PORT=61613
-      - BLUESKY_NEXUS_ROOT_OUTPUT_DIRECTORY=/tmp
     command: ["--log-level", "DEBUG", "stomp"]
     volumes:
       # numtracker's data_session_directory is /tmp/, expose written files on the host

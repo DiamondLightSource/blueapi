@@ -81,7 +81,7 @@ services:
       - label=disable
 
   opa:
-    image: openpolicyagent/opa:1.21.2-static-debug  # debug: entrypoint.sh needs a shell
+    image: openpolicyagent/opa:1.21.2-static-debug # debug: entrypoint.sh needs a shell
     network_mode: host # Port 8181
     volumes:
       - "./services/opa_config:/mnt"
@@ -111,7 +111,13 @@ services:
       - ./services/blueapi/start.sh:/blueapi/start.sh:ro
     entrypoint: ["sh", "/blueapi/start.sh"]
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')",
+        ]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -157,7 +163,7 @@ services:
 
   # Internal Diamond registry so not pulled in CI, enable with `--profile diamond`
   nexus:
-    profiles: [diamond]
+    # profiles: [diamond]
     image: gitlab.diamond.ac.uk:5050/daq/d2acq/services/nexus-file-converter:4.1.6
     network_mode: host # Port 8084
     environment:
@@ -169,6 +175,26 @@ services:
     volumes:
       # numtracker's data_session_directory is /tmp/, expose written files on the host
       - ${NEXUS_OUTPUT_DIR:-/tmp/blueapi-nexus}:/tmp
+    depends_on:
+      - rabbitmq
+    # rabbitmq has no healthcheck, retry until the broker accepts connections
+    restart: on-failure
+    security_opt:
+      - label=disable
+
+  bs-nexus:
+    image: localhost/bsnxs:dev.6
+    network_mode: host # Port 8084
+    environment:
+      # - BLUESKY_NEXUS_STOMP_USERNAME=guest
+      # - BLUESKY_NEXUS_STOMP_PASSWORD=guest
+      - BLUESKY_NEXUS_STOMP_HOST=localhost
+      - BLUESKY_NEXUS_STOMP_PORT=61613
+      - BLUESKY_NEXUS_ROOT_OUTPUT_DIRECTORY=/tmp
+    command: ["--log-level", "DEBUG", "stomp"]
+    volumes:
+      # numtracker's data_session_directory is /tmp/, expose written files on the host
+      - ${NEXUS_OUTPUT_DIR:-/tmp/blueapi-nexus-new}:/tmp
     depends_on:
       - rabbitmq
     # rabbitmq has no healthcheck, retry until the broker accepts connections

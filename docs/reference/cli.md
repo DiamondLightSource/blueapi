@@ -14,7 +14,7 @@ environment variable `BLUEAPI_CONTROLLER_OUTPUT=full`.
    :prog: blueapi
    :show-nested:
 ```
-Below are the plans available to be run from the blueapi cli. Note: Instead of dodal wrapped plan stubs, Bluesky plan stubs are included by default. This means that for plan stubs like abs_set and rel_setm, wait = False (as per the Bluesky default). 
+Below are the plans available to be run from the blueapi cli. Note: Instead of dodal wrapped plan stubs, Bluesky plan stubs are included by default. This means that for plan stubs like abs_set and rel_set, wait = False (as per the Bluesky default). 
 
 ```blueapi controller plans``` gives:
 ```

@@ -183,7 +183,7 @@ services:
       - label=disable
 
   bs-nexus:
-    image: localhost/bsnxs:dev.8
+    image: ghcr.io/abbiemery/bluesky-nexus:latest
     network_mode: host # Port 8084
     environment:
       - BLUESKY_NEXUS_STOMP_HOST=localhost

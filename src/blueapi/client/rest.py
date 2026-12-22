@@ -67,6 +67,12 @@ class UnauthorisedAccessError(BlueskyRequestError):
     pass
 
 
+class ForbiddenAccessError(BlueskyRequestError):
+    """tbc"""
+
+    pass
+
+
 class NotFoundError(BlueskyRequestError):
     """Requested something that couldn't be found (404)."""
 
@@ -168,8 +174,10 @@ def _create_task_exceptions(response: requests.Response) -> Exception | None:
     code = response.status_code
     if code < 400:
         return None
-    elif code == 401 or code == 403:
+    elif code == 401:
         return UnauthorisedAccessError(code, response.text)
+    elif code == 403:
+        return ForbiddenAccessError(code, response.text)
     elif code == 404:
         return UnknownPlanError(code, response.text)
     elif code == 422:

@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.23.1](https://github.com/DiamondLightSource/blueapi/compare/1.23.0...1.23.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* Improve generic_bounds to check full type hierarchy ([#1847](https://github.com/DiamondLightSource/blueapi/issues/1847)) ([62c2883](https://github.com/DiamondLightSource/blueapi/commit/62c2883292dbab4d100da21437fe0b8ade7377ca))
+
+
+### CI
+
+* scope release-please app token to this repository ([#1835](https://github.com/DiamondLightSource/blueapi/issues/1835)) ([6b33440](https://github.com/DiamondLightSource/blueapi/commit/6b33440f2a086bcb74bff70f7c1b9ba5db9dbcd6))
+
+
+### Miscellaneous
+
+* **deps:** update actions/create-github-app-token action to v3.5.0 ([#1851](https://github.com/DiamondLightSource/blueapi/issues/1851)) ([b9c71e7](https://github.com/DiamondLightSource/blueapi/commit/b9c71e7740e40863daa7f6fb2d0e8c00b8b690d3))
+* **deps:** update dependency docutils to v0.23.1 [security] ([#1854](https://github.com/DiamondLightSource/blueapi/issues/1854)) ([e27cfdf](https://github.com/DiamondLightSource/blueapi/commit/e27cfdf1a3ba44388e95755f9d1b8ee036071ead))
+* **deps:** update ghcr.io/astral-sh/uv docker tag to v0.14 ([#1849](https://github.com/DiamondLightSource/blueapi/issues/1849)) ([791839d](https://github.com/DiamondLightSource/blueapi/commit/791839df91b6894bc483bdc4523d27cdb3810228))
+* **deps:** update googleapis/release-please-action action to v5.0.4 ([#1837](https://github.com/DiamondLightSource/blueapi/issues/1837)) ([709c55f](https://github.com/DiamondLightSource/blueapi/commit/709c55f24125d5426554753d3c789120bf5c630b))
+* **deps:** update pre-commit hook astral-sh/ruff-pre-commit to v0.17.8 ([#1848](https://github.com/DiamondLightSource/blueapi/issues/1848)) ([16c1456](https://github.com/DiamondLightSource/blueapi/commit/16c14565732770d3ad68d3a69532578bfda11265))
+* **deps:** update pre-commit hook astral-sh/uv-pre-commit to v0.14.0 ([#1843](https://github.com/DiamondLightSource/blueapi/issues/1843)) ([59e2947](https://github.com/DiamondLightSource/blueapi/commit/59e2947b0f01771ced3f41f6b6abc5db7319b397))
+* **deps:** update pre-commit hook norwoodj/helm-docs to v1.16.1 ([#1844](https://github.com/DiamondLightSource/blueapi/issues/1844)) ([7284992](https://github.com/DiamondLightSource/blueapi/commit/7284992893cddec89932350366d95b74e4055d66))
+
 ## [1.23.0](https://github.com/DiamondLightSource/blueapi/compare/1.22.0...1.23.0) (2026-12-17)
 
 

@@ -1521,3 +1521,15 @@ def test_run_ws_runs_blocking_plan(mock_client: Mock, runner: CliRunner):
         TaskRequest(name="name", params={}, instrument_session="cm12345-1"),
     )
     assert res.exit_code == 0
+
+
+@patch("blueapi.cli.cli.BlueapiClient")
+@patch("blueapi.cli.stubgen")
+def test_generate_stubs(mock_stubgen: Mock, mock_client: Mock, runner: CliRunner):
+    bc = mock_client.from_config()
+    runner.invoke(main, ["generate-stubs", "/tmp/blueapi-stubs"])
+
+    mock_stubgen.generate_stubs.assert_called_once_with(
+        Path("/tmp/blueapi-stubs"), list(bc.plans), list(bc.devices)
+    )
+    pass

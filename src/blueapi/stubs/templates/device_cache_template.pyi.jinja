@@ -1,0 +1,48 @@
+from typing import Iterator
+from blueapi.client.rest import BlueapiRestClient
+from blueapi.service.model import DeviceModel
+
+{#-
+ This file is based on the device_cache.py file in
+ blueapi/client/device_cache.py and should be kept in sync with changes there.
+#}
+
+# This file is auto-generated for a live server and should not be modified directly
+
+{#-
+Recursively create fields for devices. If a child device has its own children,
+an intermediate type is created to provide auto-completions
+#}
+{%- macro children(attributes, parent) -%}
+{%- for name, fields in attributes.items() %}
+{% if fields -%}
+{#- Add new class with a field for each child -#}
+{%- set full_name %}{{parent}}{{name|pascalcase}}{% endset -%}
+{%- set class %}_Device{{full_name}}{% endset -%}
+class {{ class }}(DeviceRef):
+    {%- filter indent -%}{{ children(fields, full_name) }}{% endfilter -%}
+{{ name }}: {{ class }}
+{%- else -%}
+{#- Use the base DeviceRef as no new fields are needed -#}
+{{ name }}: DeviceRef
+{%- endif -%}
+{% endfor %}
+{% endmacro %}
+
+class DeviceRef:
+    name: str
+    model: DeviceModel
+    children: dict[str, "DeviceRef"]
+    def __getitem__(self, name) -> "DeviceRef": ...
+    def __repr__(self) -> str: ...
+    def __iter__(self) -> Iterator["DeviceRef"]: ...
+
+class DeviceCache:
+    def __init__(self, rest: BlueapiRestClient) -> None: ...
+    def __getitem__(self, name: str) -> DeviceRef: ...
+    def __iter__(self) -> Iterator[DeviceRef]: ...
+    def __repr__(self) -> str: ...
+
+### Generated
+{%- filter indent -%}{{ children(devices) }}{%- endfilter -%}
+### End

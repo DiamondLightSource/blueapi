@@ -15,6 +15,7 @@ from typing import (
     get_type_hints,
 )
 
+import bluesky.plan_stubs as bps
 from bluesky.protocols import HasName
 from bluesky.run_engine import RunEngine
 from ophyd_async.core import NotConnectedError, PathProvider
@@ -59,6 +60,19 @@ from .bluesky_types import (
 
 LOGGER = logging.getLogger(__name__)
 
+DEFAULT_PLAN_STUBS = [
+    bps.abs_set,
+    bps.rel_set,
+    bps.mv,
+    bps.mvr,
+    bps.rd,
+    bps.read,
+    bps.stop,
+    bps.sleep,
+    bps.wait,
+    bps.locate,
+    bps.loc,
+]
 
 if "ophyd" in sys.modules:
     # This is an awful hack/workaround to avoid blueapi hanging on shutdown when
@@ -148,6 +162,9 @@ class BlueskyContext:
 
     def __post_init__(self, configuration: ApplicationConfig | None):
         self.run_engine.md.setdefault("versions", {})["blueapi"] = __version__
+
+        for plan_stub in DEFAULT_PLAN_STUBS:
+            self.register_plan(plan_stub)
 
         if not configuration:
             return

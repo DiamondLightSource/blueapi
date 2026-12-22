@@ -21,6 +21,7 @@ from blueapi.client.plan_cache import Plan
 from blueapi.client.rest import ServiceUnavailableError, UnauthorisedAccessError
 from blueapi.config import ApplicationConfig
 from blueapi.core.bluesky_types import DataEvent
+from blueapi.core.context import DEFAULT_PLAN_STUBS
 from blueapi.service.model import TaskRequest
 from blueapi.worker.event import WorkerEvent, WorkerState
 
@@ -169,7 +170,8 @@ def test_missing_sub_device(bc: BlueapiClient):
 
 def test_plans_iterable(bc: BlueapiClient):
     names = {plan.name for plan in bc.plans}
-    assert {"count", "sleep", "set_absolute"} <= names
+    assert {"count", "num_grid_scan", "list_scan"} <= names
+    assert {stub.__name__ for stub in DEFAULT_PLAN_STUBS} <= names
     assert all(isinstance(plan, Plan) for plan in bc.plans)
 
 
@@ -235,8 +237,20 @@ def test_run_plan_keyword_args(bc: BlueapiClient):
     assert start["num_points"] == 2
 
 
-def test_run_stub_with_device(bc: BlueapiClient):
-    bc.plans.set_absolute(bc.devices.stage.x, 1.0)
+def test_run_default_plan_stubs_with_device(bc: BlueapiClient):
+    bc.plans.abs_set(bc.devices.stage.x, 1.0)
+    bc.plans.abs_set(bc.devices.stage.x, 1.0, wait=True)
+    bc.plans.rel_set(bc.devices.stage.x, 1.0)
+    bc.plans.rel_set(bc.devices.stage.x, 1.0, wait=True)
+    bc.plans.mv(bc.devices.stage.x, 1.0)
+    bc.plans.mvr(bc.devices.stage.x, 1.0)
+    bc.plans.rd(bc.devices.stage.x)
+    bc.plans.read(bc.devices.stage.x)
+    bc.plans.stop(bc.devices.stage.x)
+    bc.plans.sleep(1.0)
+    bc.plans.wait(1.0)
+    bc.plans.locate(bc.devices.stage.x)
+    bc.plans.loc(bc.devices.stage.x)
 
 
 def test_removed_callback_not_called(bc: BlueapiClient):

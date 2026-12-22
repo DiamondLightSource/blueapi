@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-from abc import abstractmethod
 from dataclasses import dataclass, field
 from inspect import Parameter
 from pathlib import Path
@@ -1052,7 +1051,24 @@ def test_generic_bounds_with_generic_base():
         pass
 
     derived_instance = Derived()
-    assert generic_bounds(derived_instance, Base) == (int,)  # type: ignore
+    assert generic_bounds(derived_instance, Base) == (int,)
+
+
+def test_generic_bounds_with_obscured_bases():
+    class Base[B]:
+        pass
+
+    class Mid[M](Base[M]):
+        pass
+
+    class High(Mid[int]):
+        pass
+
+    class Top(High):
+        pass
+
+    assert generic_bounds(Top(), Base) == (int,)
+    assert generic_bounds(Top(), Mid) == (int,)
 
 
 def test_generic_bounds_with_multiple_bases():
@@ -1066,8 +1082,8 @@ def test_generic_bounds_with_multiple_bases():
         pass
 
     derived_instance = Derived()
-    assert generic_bounds(derived_instance, Base1) == (int,)  # type: ignore
-    assert generic_bounds(derived_instance, Base2) == ()  #  type: ignore
+    assert generic_bounds(derived_instance, Base1) == (int,)
+    assert generic_bounds(derived_instance, Base2) == ()
 
 
 def test_generic_bounds_with_no_bases():
@@ -1078,7 +1094,7 @@ def test_generic_bounds_with_no_bases():
         pass
 
     derived_instance = Derived()
-    assert generic_bounds(derived_instance, Base) == ()  # type: ignore
+    assert generic_bounds(derived_instance, Base) == ()
 
 
 class CustomClass: ...
@@ -1351,21 +1367,18 @@ def test_token_url_set_for_tiled(
 
 
 class MoveInt(Movable[int]):
-    @abstractmethod
     def set(self, pos: int) -> Status:
-        pass
+        raise NotImplementedError()
 
 
 class MoveStr(Movable[str]):
-    @abstractmethod
     def set(self, pos: str) -> Status:
-        pass
+        raise NotImplementedError()
 
 
 class MoveAny(Movable[Any]):
-    @abstractmethod
     def set(self, pos: Any) -> Status:
-        pass
+        raise NotImplementedError()
 
 
 T = TypeVar("T")
@@ -1397,3 +1410,7 @@ def test_registering_plan_with_stub_name_overrides_existing_stub():
     ctx.register_plan(mv)
     assert ctx.plans["mv"].plan_function is mv
     assert ctx.plans["mv"].plan_function is not bps.mv
+def test_is_compatible_args(
+    dev: type[Device], args: tuple[type, ...] | None, exp: bool
+):
+    assert is_compatible_args(dev(), Movable, args) == exp

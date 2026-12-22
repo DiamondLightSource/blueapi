@@ -5,8 +5,15 @@ from collections.abc import Callable
 from dataclasses import InitVar, dataclass, field, fields, is_dataclass
 from importlib import import_module, metadata
 from inspect import Parameter, isclass, signature
-from types import ModuleType, NoneType, UnionType
-from typing import Any, TypeVar, Union, get_args, get_origin, get_type_hints
+from types import ModuleType, NoneType, UnionType, get_original_bases
+from typing import (
+    Any,
+    TypeVar,
+    Union,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
 
 import bluesky.plan_stubs as bps
 from bluesky.protocols import HasName
@@ -80,11 +87,20 @@ def is_compatible(val: Device, target: type, args: tuple[type, ...] | None):
     return isinstance(val, target) and is_compatible_args(val, target, args)
 
 
-def generic_bounds(val: Device, target: type) -> tuple[type, ...]:
-    for base in getattr(val, "__orig_bases__", ()):
-        if (get_origin(base) or base) == target:
-            return get_args(base)
-    return ()
+def generic_bounds(val: Any, target: type) -> tuple[type, ...]:
+    def inner(typ: type, redirects: dict):
+        for base in get_original_bases(typ):
+            origin = get_origin(base) or base
+            args = tuple(redirects.get(a, a) for a in get_args(base) or ())
+            if origin is target:
+                return args
+            params = getattr(origin, "__parameters__", ())
+            param_map = dict(zip(params, args, strict=False))
+            if (bounds := inner(origin, param_map)) is not None:
+                return bounds
+
+    origin = get_origin(type(val)) or type(val)
+    return inner(origin, {}) or ()
 
 
 def is_compatible_args(val: Device, target: type, args: tuple[type, ...] | None):

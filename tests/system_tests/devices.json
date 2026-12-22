@@ -26,7 +26,9 @@
                     "protocols": [
                         {
                             "name": "Checkable",
-                            "types": []
+                            "types": [
+                                "float"
+                            ]
                         },
                         {
                             "name": "Flyable",
@@ -34,7 +36,9 @@
                         },
                         {
                             "name": "Movable",
-                            "types": []
+                            "types": [
+                                "float"
+                            ]
                         },
                         {
                             "name": "Readable",
@@ -50,7 +54,9 @@
                         },
                         {
                             "name": "Subscribable",
-                            "types": []
+                            "types": [
+                                "float"
+                            ]
                         },
                         {
                             "name": "Configurable",
@@ -629,7 +635,9 @@
                     "protocols": [
                         {
                             "name": "Checkable",
-                            "types": []
+                            "types": [
+                                "float"
+                            ]
                         },
                         {
                             "name": "Flyable",
@@ -637,7 +645,9 @@
                         },
                         {
                             "name": "Movable",
-                            "types": []
+                            "types": [
+                                "float"
+                            ]
                         },
                         {
                             "name": "Readable",
@@ -653,7 +663,9 @@
                         },
                         {
                             "name": "Subscribable",
-                            "types": []
+                            "types": [
+                                "float"
+                            ]
                         },
                         {
                             "name": "Configurable",

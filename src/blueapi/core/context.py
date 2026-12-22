@@ -147,12 +147,11 @@ class BlueskyContext:
     def __post_init__(self, configuration: ApplicationConfig | None):
         self.run_engine.md.setdefault("versions", {})["blueapi"] = __version__
 
-        if not configuration:
-            return
-
         for plan_stub in DEFAULT_PLAN_STUBS:
             self.register_plan(plan_stub)
 
+        if not configuration:
+            return
         if configuration.numtracker is not None:
             # The numtracker client itself is wired up by the service, see
             # blueapi.service.interface.context

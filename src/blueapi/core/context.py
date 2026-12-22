@@ -540,10 +540,17 @@ class BlueskyContext:
 
                 match para.default:
                     case Parameter.empty:
+                        # The kind lets clients show these as *args and **kwargs
                         if para.kind is Parameter.VAR_POSITIONAL:
-                            info = FieldInfo(default_factory=tuple)
+                            info = FieldInfo(
+                                default_factory=tuple,
+                                json_schema_extra={"kind": "var_positional"},
+                            )
                         elif para.kind is Parameter.VAR_KEYWORD:
-                            info = FieldInfo(default_factory=dict)
+                            info = FieldInfo(
+                                default_factory=dict,
+                                json_schema_extra={"kind": "var_keyword"},
+                            )
                         else:
                             info = FieldInfo(default_factory=None)
                     case None:

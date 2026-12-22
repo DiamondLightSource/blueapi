@@ -854,6 +854,19 @@ def test_function_spec_with_some_params(empty_context: BlueskyContext):
     assert spec["bar"][1].default == "bar"
 
 
+def has_variadic_params(*args: int, **kwargs: str) -> MsgGenerator:
+    yield from []
+
+
+def test_variadic_params_are_marked_in_schema(empty_context: BlueskyContext):
+    empty_context.register_plan(has_variadic_params)
+    properties = empty_context.plans["has_variadic_params"].model.model_json_schema()[
+        "properties"
+    ]
+    assert properties["args"]["kind"] == "var_positional"
+    assert properties["kwargs"]["kind"] == "var_keyword"
+
+
 def test_function_spec_with_optional_params(empty_context: BlueskyContext):
     spec = empty_context._type_spec_for_function(has_optional_parameter)
     types = get_type_hints(has_optional_parameter)

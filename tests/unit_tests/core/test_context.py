@@ -1396,10 +1396,6 @@ T = TypeVar("T")
         (MoveInt, (str,), False),
     ],
 )
-def test_is_compatible_args(dev: Device, args: tuple[type, ...] | None, exp: bool):
-    assert is_compatible_args(dev, Movable, args) == exp
-
-
 def test_registering_plan_with_stub_name_overrides_existing_stub():
     ctx = BlueskyContext(ApplicationConfig())
     assert ctx.plans["mv"].plan_function is bps.mv
@@ -1410,6 +1406,8 @@ def test_registering_plan_with_stub_name_overrides_existing_stub():
     ctx.register_plan(mv)
     assert ctx.plans["mv"].plan_function is mv
     assert ctx.plans["mv"].plan_function is not bps.mv
+
+
 def test_is_compatible_args(
     dev: type[Device], args: tuple[type, ...] | None, exp: bool
 ):

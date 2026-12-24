@@ -107,8 +107,14 @@ def test_scratch_install_with_locked_repo_syncs_then_installs_without_deps(
 
     assert mock_popen.call_count == 2
     sync_args = mock_popen.call_args_list[0].args[0]
-    assert sync_args[:4] == ["uv", "sync", "--locked", "--inexact"]
-    assert str(locked) in sync_args
+    assert sync_args == [
+        "uv",
+        "sync",
+        "--directory",
+        str(locked),
+        "--locked",
+        "--inexact",
+    ]
     assert mock_popen.call_args_list[1] == call(
         ["uv", "pip", "install", "--no-deps", "-e", str(other)]
     )

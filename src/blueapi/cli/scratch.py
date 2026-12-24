@@ -143,7 +143,10 @@ def scratch_install(
             )
         # Sync the locked repo into the environment blueapi is running in.
         # --inexact stops uv removing packages not in the lock (e.g. blueapi).
-        _run_install(["uv", "sync", "--locked", "--inexact", str(locked_repo)], timeout)
+        _run_install(
+            ["uv", "sync", "--directory", str(locked_repo), "--locked", "--inexact"],
+            timeout,
+        )
     # With a lock, install the rest without dependencies to keep locked versions.
     deps = ["--no-deps"] if locked_repo else []
     for path in paths:
